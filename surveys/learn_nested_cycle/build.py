@@ -6,6 +6,9 @@
   3) что дают Q.sourceQuestionNumber / Q.sourceAnswerCode / {answerText} на втором уровне;
   4) имена переменных второго уровня при CycleTemplateSeparator = 'xc'.
 
+Итог (тесты 1–3, 02.12.2026, README): имена второго уровня — nestedTemplate() из ss_builder.NESTED_TEMPLATE_JS,
+выгрузка ✅ (FREQxc1xc3, FREQxc1xc3_9T, RATExc1xc3xr2, IMPRxc1xc3).
+
 Тест 1 (02.12.2026, README): собственные скрипты второго уровня ВЫПОЛНЯЮТСЯ (вопреки KB); автоимя второго уровня
 'FREQxcxc' -> в выгрузке оба места заполняются кодом внутренней итерации (FREQxc1xc1 у магазинов 1, 2, 3) —
 выгрузка падает «Колонка … уже существует». Версия 2: всем вопросам второго уровня Подготовка ставит буквальное
@@ -18,7 +21,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
-from ss_builder import Questionnaire, CYCLE_SEP, BLOCKING, NO_LOOP, OTHER_TXT  # noqa: E402
+from ss_builder import Questionnaire, CYCLE_SEP, BLOCKING, NO_LOOP, OTHER_TXT, NESTED_TEMPLATE_JS  # noqa: E402
 
 qnr = Questionnaire('Учебная: цикл в цикле', cycle_sep=CYCLE_SEP)
 q, alist = qnr.q, qnr.alist
@@ -100,45 +103,8 @@ for (let S of Q{SHOP}.getAll()) {{
 }}
 
 // --------------------------------------------------------------------
-// Функции — здесь, в Подготовке (как в KB #S33 и MCLAREN): видна ли тут «Функции» — не проверяли.
-
-// Имя переменной вопроса второго уровня (как setTemplates()/getTemplate() из KB #S33, разделители наши):
-// '<имя>xc<внешний код>xc<внутренний код>' + строка таблицы 'xr{{2}}' / слот '_{{1}}' / 'N', 'T' для полей ответа.
-// Апостроф в начале — буквальный шаблон без автоподстановок: сама система ставит второму уровню 'ИМЯxcxc'
-// и заполняет оба места внутренним кодом -> одинаковые имена у разных магазинов, выгрузка падает (тест 1).
-// Апостроф понимает только основной шаблон: в OVN/OVT он остаётся в имени -> «Недопустимое имя переменной
-// "'FREQxc1xc1_9T"» при выгрузке (тест 2) — там без апострофа.
-function nestedTemplate(q, name, outer, inner) {{
-    let t = name + 'xc' + outer + 'xc' + inner;
-    q.outputColumnTemplate = "'" + t + nestedSuffix(q.type);
-    q.outputColumnTemplateOVN = t + nestedSuffix(q.type, 'N');
-    q.outputColumnTemplateOVT = t + nestedSuffix(q.type, 'T');
-}}
-
-function nestedSuffix(type, ov) {{
-    let o = ov || '';
-    switch (type) {{
-        case QuestionTypeIds.SingleChoice:
-        case QuestionTypeIds.Dropdown_SingleChoice:
-            return ov ? '_{{1}}' + ov : '';
-        case QuestionTypeIds.MultipleChoice:
-        case QuestionTypeIds.Dropdown_MultipleChoice:
-        case QuestionTypeIds.Ranking:
-        case QuestionTypeIds.ClickTest_Text:
-            return '_{{1}}' + o;
-        case QuestionTypeIds.Table_Text:
-        case QuestionTypeIds.Table_Numeric:
-        case QuestionTypeIds.Table_Rating:
-        case QuestionTypeIds.Table_Slider:
-            return 'xr{{2}}' + o;
-        case QuestionTypeIds.Table_SingleChoice:
-        case QuestionTypeIds.MaxDiff:
-            return ov ? 'xr{{2}}_{{1}}' + ov : 'xr{{2}}';
-        case QuestionTypeIds.Table_MultipleChoice:
-            return 'xr{{2}}_{{1}}' + o;
-    }}
-    return '';
-}}
+// Функции имён второго уровня — здесь, в Подготовке (как в KB #S33), из tools/ss_builder.py
+''' + NESTED_TEMPLATE_JS + '''
 '''
 
 qnr.global_functions = f'''

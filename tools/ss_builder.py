@@ -67,6 +67,46 @@ CAT_SEP = 'x'
 CYCLE_SEP = 'xc'
 
 
+# Цикл внутри цикла (шпаргалка, раздел 8): имена вопросов второго уровня задаём в «Подготовке» сами — автоимена
+# системы ('FREQxcxc', оба места = внутренний код) совпадают у разных внешних итераций и ломают выгрузку.
+# Вставить в qnr.preprocessing (функции — в самой Подготовке, как в KB #S33) и вызвать для каждой копии:
+#   nestedTemplate(questions[номер], 'FREQ', внешний_код, внутренний_код)  ->  FREQxc1xc3, FREQxc1xc3_9T,
+#   RATExc1xc3xr2 (✅ выгрузка, тест 3 surveys/learn_nested_cycle, 02.12.2026).
+# Апостроф (буквальный шаблон) — только в основном шаблоне: в OVN/OVT он остаётся в имени и выгрузка падает.
+NESTED_TEMPLATE_JS = """
+function nestedTemplate(q, name, outer, inner) {
+    let t = name + 'xc' + outer + 'xc' + inner;
+    q.outputColumnTemplate = "'" + t + nestedSuffix(q.type);
+    q.outputColumnTemplateOVN = t + nestedSuffix(q.type, 'N');
+    q.outputColumnTemplateOVT = t + nestedSuffix(q.type, 'T');
+}
+
+function nestedSuffix(type, ov) {
+    let o = ov || '';
+    switch (type) {
+        case QuestionTypeIds.SingleChoice:
+        case QuestionTypeIds.Dropdown_SingleChoice:
+            return ov ? '_{1}' + ov : '';
+        case QuestionTypeIds.MultipleChoice:
+        case QuestionTypeIds.Dropdown_MultipleChoice:
+        case QuestionTypeIds.Ranking:
+        case QuestionTypeIds.ClickTest_Text:
+            return '_{1}' + o;
+        case QuestionTypeIds.Table_Text:
+        case QuestionTypeIds.Table_Numeric:
+        case QuestionTypeIds.Table_Rating:
+        case QuestionTypeIds.Table_Slider:
+            return 'xr{2}' + o;
+        case QuestionTypeIds.Table_SingleChoice:
+        case QuestionTypeIds.MaxDiff:
+            return ov ? 'xr{2}_{1}' + ov : 'xr{2}';
+        case QuestionTypeIds.Table_MultipleChoice:
+            return 'xr{2}_{1}' + o;
+    }
+    return '';
+}
+"""
+
 def cat_name(base, cat, tail=''):
     """Имя копии вопроса для категории: cat_name('Q9', 1) -> 'Q9x1', cat_name('Q15', 2, '_FROM') -> 'Q15x2_FROM'.
 
