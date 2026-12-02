@@ -106,9 +106,11 @@ for (let S of Q{SHOP}.getAll()) {{
 // '<имя>xc<внешний код>xc<внутренний код>' + строка таблицы 'xr{{2}}' / слот '_{{1}}' / 'N', 'T' для полей ответа.
 // Апостроф в начале — буквальный шаблон без автоподстановок: сама система ставит второму уровню 'ИМЯxcxc'
 // и заполняет оба места внутренним кодом -> одинаковые имена у разных магазинов, выгрузка падает (тест 1).
+// Апостроф понимает только основной шаблон: в OVN/OVT он остаётся в имени -> «Недопустимое имя переменной
+// "'FREQxc1xc1_9T"» при выгрузке (тест 2) — там без апострофа.
 function nestedTemplate(q, name, outer, inner) {{
-    let t = "'" + name + 'xc' + outer + 'xc' + inner;
-    q.outputColumnTemplate = t + nestedSuffix(q.type);
+    let t = name + 'xc' + outer + 'xc' + inner;
+    q.outputColumnTemplate = "'" + t + nestedSuffix(q.type);
     q.outputColumnTemplateOVN = t + nestedSuffix(q.type, 'N');
     q.outputColumnTemplateOVT = t + nestedSuffix(q.type, 'T');
 }}
