@@ -344,6 +344,8 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
     `screenOut()`, `refuseOut()`, `numRow(q, code)`, `sumRows(q)`, `showRowsWhere(q, fn)`,
     `showAnswersWhere(q, fn)`, `requireRowText(q, code)`, `copyOtherText(src, dst, code)`,
     `checkedText(q)`, `findByAliases(text, aliases, codes)`,
+    `fuzzyFindByAliases(text, aliases, codes)` (то же с опечатками: Деспорт → Диспорт, Левенштейн ≤ 1–2; учебная
+    анкета `surveys/learn_fuzzy_brand`, ⚠️ в системе не проверено),
     `autoAnswerIfSingle(q)`, `autoFillIfSingle(q, total)`, `requireSum(q, target)`, `rowError(q, code, msg)`,
     `resetRowMarks(q)`, **`otherChoiceRow(q, code)`** / `requireChoiceRowText(q, code)` (строка «Другое» в таблице
     с одним / несколькими ответами, см. раздел 8),

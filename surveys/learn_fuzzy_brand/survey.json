@@ -1,0 +1,128 @@
+{
+  "Magic": "SS2EQN",
+  "Version": "2.4",
+  "Name": "Учебная: марка в «Другое» с опечатками",
+  "ExportedQuestionnaireFlags": {
+    "AddSubstitutionsToTemplates": true,
+    "RunInNewService": true
+  },
+  "ExportedSurveyFlags": {
+    "HideQuestionNumbers": false,
+    "HideAnswerCodes": true
+  },
+  "ScriptGlobalFunctions": "// ============================================================================\n// Общая библиотека функций для анкет SURVEYSTUDIO\n// Вставляется в раздел «Функции» анкеты генератором (tools/ss_builder.py).\n// Тексты \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\" и \"Благодарим вас за уделенное время! До свидания.\" подставляются при сборке.\n// ============================================================================\n\n// Скринаут с результатом «Скрининг» (не подходит по критериям отбора).\n// Использование в скрипте после ответа: if (Q.isChecked(3)) return screenOut();\nfunction screenOut() {\n    return exitWithResult(InterviewResult.Screening, \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\");\n}\n\n// Отказ от участия с результатом «Завершено».\nfunction refuseOut() {\n    return exitWithResult(InterviewResult.Exited, \"Благодарим вас за уделенное время! До свидания.\");\n}\n\n// Число в строке табличного числового вопроса (0, если строка скрыта или пуста).\nfunction numRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return 0;\n    let v = row.answer.openValueNum;\n    return v === undefined ? 0 : v;\n}\n\n// Сумма чисел во всех видимых строках табличного числового вопроса.\nfunction sumRows(q) {\n    let total = 0;\n    for (let code of q.rows.getCodes()) total += numRow(q, code);\n    return total;\n}\n\n// Показать только строки, для кодов которых predicate(code) вернул true.\n// Пример: showRowsWhere(Q, function (code) { return numRow(Q10, code) > 0; });\nfunction showRowsWhere(q, predicate) {\n    q.rows.hideAll();\n    for (let code of q.rows.getCodes()) {\n        if (predicate(code)) q.rows.show(code);\n    }\n}\n\n// Показать только варианты ответа, для кодов которых predicate(code) вернул true.\nfunction showAnswersWhere(q, predicate) {\n    q.answers.hideAll();\n    for (let code of q.answers.getCodes()) {\n        if (predicate(code)) q.answers.show(code);\n    }\n}\n\n// Строка «Другое» числовой таблицы: если указано число > 0 — требовать уточнение текста,\n// если вписан текст — требовать число. Строку можно сделать необязательной флагом CustomRowValidation.\n// Использование в скрипте после ответа: return requireRowText(Q, 98);\nfunction requireRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let v = row.answer.openValueNum;\n    if (v !== undefined && v > 0 && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    if (row.openValueTxt && v === undefined) {\n        return error('Пожалуйста, укажите значение для варианта «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// Подставить текст «Другое» из строки вопроса src в текст строки вопроса dst.\nfunction copyOtherText(src, dst, code) {\n    if (dst.rows[code] === undefined || src.rows[code] === undefined) return;\n    let txt = src.rows[code].openValueTxt;\n    setTexts(dst.rows[code], {ru: txt ? 'Другое: ' + txt : 'Другое', en: txt ? 'Other: ' + txt : 'Other'});\n}\n\n// Текст выбранных ответов через запятую (для «другого» — вписанный текст).\nfunction checkedText(q) {\n    let parts = [];\n    for (let a of q.getChecked()) {\n        parts.push(a.settings.openValueTxt && a.openValueTxt ? a.openValueTxt : a.plainText);\n    }\n    return parts.join(', ');\n}\n\n// ---------------------------------------------------------------------------\n// Автоответ, если после фильтра остался один вариант (приём из анкеты пользователя)\n// Использовать только там, где единственный вариант — логически вынужденный ответ\n// («чаще всего» из одного регулярно назначаемого, ранжирование одной компании и т.п.).\n// ---------------------------------------------------------------------------\n\n// Вопрос с выбором: один видимый вариант — отметить и не показывать; ни одного — пропустить.\n// Использование в скрипте перед показом:\n//   Q.showOnly(Q23.getCheckedCodes());\n//   return autoAnswerIfSingle(Q);\nfunction autoAnswerIfSingle(q) {\n    let codes = q.answers.getVisibleCodes();\n    if (codes.length === 1) {\n        q[codes[0]].checked = true;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Числовая таблица (доли, сумма = total): одна видимая строка — вписать total и не показывать.\n// Использование: showRowsWhere(Q, …); return autoFillIfSingle(Q, 100);\nfunction autoFillIfSingle(q, total) {\n    let codes = q.rows.getVisibleCodes();\n    if (codes.length === 1) {\n        q.rows[codes[0]].answer.openValueNum = total;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Проверка суммы видимых строк числовой таблицы (скрипт после ответа).\n// Использование: return requireSum(Q, 100);  или  return requireSum(Q, Q16.openValueInt);\nfunction requireSum(q, target) {\n    let total = +sumRows(q).toFixed(2);\n    if (total !== target) {\n        return error('Сумма значений должна быть равна ' + target + '. Сейчас: ' + total + '.');\n    }\n    return ok;\n}\n\n// Выделить строку таблицы красным и вернуть ошибку (скрипт после ответа).\n// Перед проверками вызвать resetRowMarks(Q), чтобы снять старые выделения.\n//   resetRowMarks(Q);\n//   if (…) return rowError(Q, code, 'Ранее вы сказали, что …');\nfunction rowError(q, code, message) {\n    rewrapText(q.rows[code], t => '<font color=\"red\"><b>' + t + '</b></font>');\n    return error(message);\n}\n\nfunction resetRowMarks(q) {\n    for (let row of q.rows.getVisible()) rewrapText(row, t => t);\n}\n\n// ---- Многоязычные анкеты ----\n// Присвоить .text в многоязычной анкете нельзя («Unable to edit text in a multilingual survey»):\n// текст меняется отдельно для каждого языка через textLocalizations. Для такой анкеты в «Функциях»\n// объявить список языков:  const LANGS = [Language.ru, Language.en];\n// Без LANGS функции ниже работают как в обычной анкете (через .text).\n\n// Изменить текст вопроса/ответа/строки/колонки: f(старый текст) -> новый, для каждого языка.\n//   editText(Q.rows[5], t => '<b>' + t + '</b>');\nfunction editText(obj, f) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = f(String(obj.text));\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = f(String(obj.textLocalizations[L]));\n}\n\n// Задать текст явно для каждого языка: setTexts(Q[99], {ru: 'Ни один из перечисленных', en: 'None of the above'})\nfunction setTexts(obj, texts) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = texts.ru;\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = texts[L];\n}\n\n// Заменить текст на wrap(текст без разметки) — для подсветки строк (rowError / resetRowMarks).\nfunction rewrapText(obj, wrap) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = wrap(obj.plainText);\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = wrap(stripTags(obj.textLocalizations[L]));\n}\n\nfunction stripTags(s) {\n    return String(s).replace(/<[^>]*>/g, '');\n}\n\n// Текст на языке респондента (для error(), переменных подстановки): tr({ru: 'Ошибка', en: 'Error'})\nfunction tr(texts) {\n    let lang = String(getCurrentLanguage());\n    return texts[lang] !== undefined ? texts[lang] : texts.ru;\n}\n\n// Строка «Другое» таблицы с НЕСКОЛЬКИМИ ответами (галочку респондент снимает сам):\n// вписан текст — нужен ответ в строке; есть ответ — нужен текст.\n// Для таблицы с ОДНИМ ответом — otherChoiceRow() (там радиокнопку без текста иначе не снять).\nfunction requireChoiceRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let answered = row.getCheckedCodes().length > 0;\n    if (row.openValueTxt && !answered) {\n        return error('Пожалуйста, дайте ответ в строке «' + row.plainText + '»');\n    }\n    if (answered && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// ✅ СТАНДАРТ для строки «Другое (укажите)» в таблице с ОДНИМ ответом (HCP Q8, проверено 12.10.2026).\n// В таблице с несколькими ответами — requireChoiceRowText().\n// Снять радиокнопку в таблице респондент не может (скриптом в браузере тоже нельзя), поэтому снимаем на сервере:\n// вписан текст без ответа — ошибка; ответ без текста — один раз предупреждаем,\n// при повторном «Далее» с тем же ответом снимаем отметки строки.\n// Использование в скрипте после ответа: return otherChoiceRow(Q, 96);\n// Если в вопросе есть и другие проверки — их раньше, а otherChoiceRow последней строкой (return otherChoiceRow(…)).\n// Строка — флаги OTHER_CHOICE_ROW из ss_builder (необязательная, с текстом, не перемешивается).\nfunction otherChoiceRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'otherRow_' + q.number + '_' + code;\n    let checked = row.getCheckedCodes();\n    if (row.openValueTxt) {\n        V[key] = '';\n        if (checked.length === 0) return error('Пожалуйста, дайте ответ в строке «Другое»');\n        return ok;\n    }\n    if (checked.length === 0) { V[key] = ''; return ok; }\n    if (V[key] !== checked.join(',')) {\n        V[key] = checked.join(',');\n        return error('Вы не вписали свой вариант в строке «Другое». '\n            + 'Если нажмете «Далее», ответ в этой строке будет удален.');\n    }\n    V[key] = '';\n    for (let c of checked) row[c].checked = false;\n    return ok;\n}\n\n// Нестрогая проверка: при первом «Далее» показать предупреждение, при повторном нажатии\n// с теми же ответами — пропустить. Если ответ изменили и условие снова выполняется — предупредить снова.\n// Использование в скрипте после ответа:\n//   return softWarning(Q, Q.rows.getVisible().some(r => r.answer.openValueNum > 12),\n//                      'Вы указали больше 12. Проверьте, пожалуйста, верно ли указано число.');\nfunction softWarning(q, condition, message) {\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'softWarning_' + q.number;\n    if (!condition) { V[key] = ''; return ok; }\n    let signature = answerSignature(q);\n    if (V[key] === signature) return ok;\n    V[key] = signature;\n    return error(message);\n}\n\n// Строка-«слепок» ответа на вопрос (для softWarning): числа/тексты строк, открытые значения, коды.\nfunction answerSignature(q) {\n    let parts = [];\n    try {\n        for (let row of q.rows.getVisible()) {\n            parts.push(row.code + ':' + row.answer.openValueNum + ':' + row.answer.openValueTxt + ':' + row.openValueTxt);\n        }\n    } catch (e) { }\n    try { parts.push(String(q.openValueNum) + ':' + String(q.openValueTxt)); } catch (e) { }\n    try { parts.push(q.getCheckedCodes().join(',')); } catch (e) { }\n    return parts.join('|');\n}\n\n// ❌ УСТАРЕЛО: SURVEYSTUDIO не умеет фильтровать варианты в «Таблица: выпадающий список» (ответ поддержки).\n// Оставлено только для совместимости со старой анкетой Aesthetics RU. В новых анкетах не использовать.\nfunction filterDropdown(q, codes) {\n    if (codes.length === 0) return;\n    let isDropdownList = function (list) {\n        return list !== undefined && list.getCodes().indexOf(900) === -1 && list.count > 1;\n    };\n    try {\n        if (isDropdownList(q.answers)) { q.answers.showOnly(codes); return; }\n    } catch (e) { }\n    for (let row of q.rows.getAll()) {\n        try {\n            if (isDropdownList(row.answers)) row.answers.showOnly(codes);\n        } catch (e) { }\n    }\n}\n\n// Найти в тексте упоминания по словарю синонимов { код: ['вариант1', 'вариант2'] }.\n// Регистр, пробелы и знаки препинания не учитываются. Возвращает массив кодов.\nfunction findByAliases(text, aliases, codes) {\n    let norm = String(text).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]/g, '');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        for (let a of list) {\n            if (norm.indexOf(a) > -1) { found.push(code); break; }\n        }\n    }\n    return found;\n}\n\n// Расстояние Левенштейна: сколько букв надо вставить, удалить или заменить, чтобы из a получить b.\nfunction levenshtein(a, b) {\n    let prev = [];\n    for (let j = 0; j <= b.length; j++) prev.push(j);\n    for (let i = 1; i <= a.length; i++) {\n        let cur = [i];\n        for (let j = 1; j <= b.length; j++) {\n            let cost = a[i - 1] === b[j - 1] ? 0 : 1;\n            cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost));\n        }\n        prev = cur;\n    }\n    return prev[b.length];\n}\n\n// Нечёткий поиск марок в открытом ответе: как findByAliases, но прощает опечатки.\n// aliases: { код: ['диспорт', 'dysport'] } — варианты строчными буквами, без пробелов.\n// Регистр, ё/е, пробелы и знаки не важны; слово считается совпавшим, если отличается от варианта\n// не больше чем на 1 букву (вариант 5-7 букв) или на 2 буквы (8 и больше); короче 5 букв — только точно.\n// Слова проверяются и попарно слитно («дис порт»). Возвращает массив найденных кодов.\nfunction fuzzyFindByAliases(text, aliases, codes) {\n    let norm = String(text || '').toLowerCase().replace(/ё/g, 'е');\n    let words = norm.split(/[^a-zа-я]+/).filter(function (w) { return w.length > 0; });\n    let parts = words.slice();\n    for (let i = 0; i + 1 < words.length; i++) parts.push(words[i] + words[i + 1]);\n    let joined = words.join('');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        let hit = list.some(function (a) {\n            if (joined.indexOf(a) > -1) return true;\n            let tol = a.length >= 8 ? 2 : (a.length >= 5 ? 1 : 0);\n            return parts.some(function (w) {\n                return Math.abs(w.length - a.length) <= tol && levenshtein(w, a) <= tol;\n            });\n        });\n        if (hit) found.push(code);\n    }\n    return found;\n}\n\n// ===== Функции этой анкеты =====\n\n// Марки из словаря, вписанные в поля «Другое» вопроса q (коды полей — otherCodes)\nfunction foundInOther(q, otherCodes) {\n    let aliases = {\n        1: [\"диспорт\", \"dysport\", \"disport\"]\n    };\n    let found = [];\n    for (let c of otherCodes) {\n        if (!q.isChecked(c)) continue;\n        for (let code of fuzzyFindByAliases(q[c].openValueTxt, aliases, [1])) {\n            if (found.indexOf(code) === -1) found.push(code);\n        }\n    }\n    return found;\n}",
+  "CycleTemplateSeparator": "xc",
+  "Questions": [
+    {
+      "OrderIdx": 1,
+      "Number": 10,
+      "Text": "Какие марки ботулотоксина вам известны?",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "Q1",
+      "Comment": "Выберите все подходящие варианты. Если знаете другие марки — впишите их",
+      "AnswerList": "Марки"
+    },
+    {
+      "OrderIdx": 2,
+      "Number": 9010,
+      "Text": "СЛУЖЕБНЫЙ: марка из словаря, вписанная в «Другое» Q1",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "SVC_Q1",
+      "ScriptBeforeShow": "Q.reset();\nlet codes = foundInOther(Q10, [96, 97]);\nfor (let c of codes) Q[c].checked = true;\nV['Marka'] = codes.length > 0 ? Q[codes[0]].text : '';\nreturn Q.isAnswered ? answered : skip;",
+      "AnswerList": "Марки в «Другое»"
+    },
+    {
+      "OrderIdx": 3,
+      "Number": 20,
+      "Text": "А почему вы назвали {Marka}?",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "Q2",
+      "ScriptBeforeShow": "if (!Q9010.isAnswered) return skip;"
+    },
+    {
+      "OrderIdx": 4,
+      "Number": 30,
+      "Text": "Что для вас главное при выборе препарата ботулотоксина?",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "Q3"
+    }
+  ],
+  "AnswerLists": [
+    {
+      "Name": "Марки",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Ботокс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Ксеомин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Релатокс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Миотокс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Ботулакс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 96,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 97,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Марки в «Другое»",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Диспорт",
+          "ExportedFlags": {}
+        }
+      ]
+    }
+  ]
+}

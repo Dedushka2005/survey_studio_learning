@@ -280,3 +280,44 @@ function findByAliases(text, aliases, codes) {
     }
     return found;
 }
+
+// Расстояние Левенштейна: сколько букв надо вставить, удалить или заменить, чтобы из a получить b.
+function levenshtein(a, b) {
+    let prev = [];
+    for (let j = 0; j <= b.length; j++) prev.push(j);
+    for (let i = 1; i <= a.length; i++) {
+        let cur = [i];
+        for (let j = 1; j <= b.length; j++) {
+            let cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost));
+        }
+        prev = cur;
+    }
+    return prev[b.length];
+}
+
+// Нечёткий поиск марок в открытом ответе: как findByAliases, но прощает опечатки.
+// aliases: { код: ['диспорт', 'dysport'] } — варианты строчными буквами, без пробелов.
+// Регистр, ё/е, пробелы и знаки не важны; слово считается совпавшим, если отличается от варианта
+// не больше чем на 1 букву (вариант 5-7 букв) или на 2 буквы (8 и больше); короче 5 букв — только точно.
+// Слова проверяются и попарно слитно («дис порт»). Возвращает массив найденных кодов.
+function fuzzyFindByAliases(text, aliases, codes) {
+    let norm = String(text || '').toLowerCase().replace(/ё/g, 'е');
+    let words = norm.split(/[^a-zа-я]+/).filter(function (w) { return w.length > 0; });
+    let parts = words.slice();
+    for (let i = 0; i + 1 < words.length; i++) parts.push(words[i] + words[i + 1]);
+    let joined = words.join('');
+    let found = [];
+    for (let code of codes) {
+        let list = aliases[code] || [];
+        let hit = list.some(function (a) {
+            if (joined.indexOf(a) > -1) return true;
+            let tol = a.length >= 8 ? 2 : (a.length >= 5 ? 1 : 0);
+            return parts.some(function (w) {
+                return Math.abs(w.length - a.length) <= tol && levenshtein(w, a) <= tol;
+            });
+        });
+        if (hit) found.push(code);
+    }
+    return found;
+}
