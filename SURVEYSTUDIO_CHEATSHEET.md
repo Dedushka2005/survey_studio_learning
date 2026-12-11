@@ -276,6 +276,24 @@ questions.repeatIfNot(2, 3, 1);   // для невыбранных
   Клиенту станут видны все ответы, включая служебные вопросы из базы (Rid, Type) — учитывать, если там есть ПДн.
 - Проверять, войдя под новым логином в другом браузере/инкогнито: видны только эти проекты, кнопок правки нет.
 
+- **Марка, вписанная в «Другое» с опечатками → уточняющий вопрос** (✅ `surveys/learn_fuzzy_brand`, 11.12.2026).
+  Условие `Q1(code = 96 and valueTxt = 'Диспорт')` не годится — `valueTxt` сравнивается только точно. Схема:
+  1. служебный мультивыбор (список = марки, которые ищем) **без условия показа**, его собственный скрипт перед показом:
+     ```js
+     Q.reset();
+     let codes = foundInOther(Q10, [96, 97]);        // поля «Другое» вопроса Q10
+     for (let c of codes) Q[c].checked = true;
+     V['Marka'] = codes.length > 0 ? Q[codes[0]].text : '';
+     return Q.isAnswered ? answered : skip;
+     ```
+  2. в «Функциях» анкеты `foundInOther()` — словарь `{код: ['диспорт', 'dysport', 'disport']}` и вызов
+     `fuzzyFindByAliases(q[c].openValueTxt, aliases, коды)` по каждому отмеченному полю отдельно;
+  3. уточняющий вопрос: текст «А почему вы назвали {Marka}?», перед показом `if (!Q9010.isAnswered) return skip;`.
+  `fuzzyFindByAliases` (`ss_lib.js`): регистр, ё/е, пробелы и знаки не важны, слова сравниваются и попарно слитно
+  («дис порт»); допуск — 1 буква для вариантов 5–7 букв, 2 — для 8+, короче 5 — только точно. Находит Деспорт,
+  ДИСПОРТ!!!, Dysport 500, Дисспорт, Диспот, Диспорд; не находит спорт, Транспорт, Деспот и две ошибки в слове
+  (Деспорд) — частые сильные искажения дописывать в словарь. В выгрузке узнанная марка — в служебном вопросе.
+
 ## 7. Формат файла анкеты (импорт/экспорт, JSON, UTF‑8)
 
 ```json
@@ -345,7 +363,7 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
     `showAnswersWhere(q, fn)`, `requireRowText(q, code)`, `copyOtherText(src, dst, code)`,
     `checkedText(q)`, `findByAliases(text, aliases, codes)`,
     `fuzzyFindByAliases(text, aliases, codes)` (то же с опечатками: Деспорт → Диспорт, Левенштейн ≤ 1–2; учебная
-    анкета `surveys/learn_fuzzy_brand`, ⚠️ в системе не проверено),
+    анкета `surveys/learn_fuzzy_brand`, ✅ 11.12.2026),
     `autoAnswerIfSingle(q)`, `autoFillIfSingle(q, total)`, `requireSum(q, target)`, `rowError(q, code, msg)`,
     `resetRowMarks(q)`, **`otherChoiceRow(q, code)`** / `requireChoiceRowText(q, code)` (строка «Другое» в таблице
     с одним / несколькими ответами, см. раздел 8),
@@ -863,3 +881,7 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
 - **Подстановки в тексте вопроса — в подписях ADL** (SS2ADL, 30.10.2026): объект цикла (`{AnswerText}`, `{Бренд}`)
   подставляется, номер итерации (`V['…'] = Q.sourceAnswerCode`) — тоже; то, что у каждого респондента своё, в
   подпись не попадает: вне цикла — «…» (`{A1_value}`), в цикле — убирается (`{QB8_ans}`).
+- ✅ **Нечёткое распознавание марки в «Другое»** (учебная анкета `surveys/learn_fuzzy_brand`, тест пользователя
+  11.12.2026): служебный вопрос со своим скриптом перед показом + `fuzzyFindByAliases` → уточняющий вопрос показан при
+  «Диспорт»/опечатках, пропущен без них; подстановка `{Marka}` из переменной, заданной в скрипте служебного вопроса,
+  работает. Рецепт — раздел 6.
