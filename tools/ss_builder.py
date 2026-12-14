@@ -349,6 +349,7 @@ class Questionnaire:
             assert len(codes) == len(set(codes)), f"список «{a['Name']}»: повторяются коды"
         self.check_other_choice_rows(data)
         self.check_cycle_templates(data)
+        self.check_question_names(data)
         self.check_references(data)
         self.check_js_syntax(data)
         self.check_multilingual_text(data)
@@ -433,6 +434,22 @@ class Questionnaire:
                if '{3}' in (x.get('OutputColumnTemplate') or '')]
         assert not bad, ('шаблон цикла без {3} — итерацию система допишет сама через «%s» '
                          '(шпаргалка, раздел 8): %s' % (data['CycleTemplateSeparator'], ', '.join(bad)))
+
+    @staticmethod
+    def check_question_names(data):
+        """В своих именах номер части — через «x», не через «_» перед цифрой: S1x1, Q7x1, Q15x1_FROM.
+
+        «_» с цифрой в выгрузке значит слот множественного выбора (Q7_3), и ADLStudio схлопывает
+        S1_1, S1_2 в один вопрос S1 (решение пользователя 14.12.2026: любой вопрос анкеты, и копия
+        по категории, и подвопрос «S1.1»). Хвосты без цифр (_FROM, _RANK, _96T) можно. Проверяем, как
+        и {3}, только новые анкеты (с CycleTemplateSeparator): у анкет в поле имена — колонки данных.
+        """
+        if not data.get('CycleTemplateSeparator'):
+            return
+        bad = [f"Q{x['Number']} {x['OutputColumnTemplate']}" for x in data['Questions']
+               if re.search(r'_\d', x.get('OutputColumnTemplate') or '')]
+        assert not bad, ('номер в имени вопроса — через «x», не «_» (S1_1 -> S1x1, cat_name(); '
+                         'шпаргалка, раздел 8): %s' % ', '.join(bad))
 
     @staticmethod
     def check_multilingual_text(data):
