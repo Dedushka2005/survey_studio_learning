@@ -69,11 +69,25 @@ CYCLE_SEP = 'xc'
 
 # Цикл внутри цикла (шпаргалка, раздел 8): имена вопросов второго уровня задаём в «Подготовке» сами — автоимена
 # системы ('FREQxcxc', оба места = внутренний код) совпадают у разных внешних итераций и ломают выгрузку.
-# Вставить в qnr.preprocessing (функции — в самой Подготовке, как в KB #S33) и вызвать для каждой копии:
-#   nestedTemplate(questions[номер], 'FREQ', внешний_код, внутренний_код)  ->  FREQxc1xc3, FREQxc1xc3_9T,
+# Вставить в qnr.preprocessing (функции — в самой Подготовке, как в KB #S33), после каждого внутреннего repeat вызвать
+#   nestedTemplateLater(questions[номер], 'FREQ', внешний_код, внутренний_код)   (временное имя tmpFREQ…),
+# а после ВСЕХ repeat — nestedTemplatesApply()  ->  FREQxc1xc3, FREQxc1xc3_9T,
 #   RATExc1xc3xr2 (✅ выгрузка, тест 3 surveys/learn_nested_cycle, 02.12.2026).
 # Апостроф (буквальный шаблон) — только в основном шаблоне: в OVN/OVT он остаётся в имени и выгрузка падает.
 NESTED_TEMPLATE_JS = """
+// С версии системы 1.4.1 (15.12.2026) questions.repeat() сразу проверяет, что имена не повторяются, а автоимя второго
+// уровня — внутренний код дважды ('ИМЯxc1xc1' у внешней итерации 2) — совпадает с нашим именем внешней итерации 1:
+// «Вопрос с шаблоном QDr14bxc1xc1 встречается в анкете более одного раза». Поэтому между repeat() — временные имена
+// (nestedTemplateLater), настоящие — после всех repeat() одним вызовом nestedTemplatesApply().
+function nestedTemplateLater(q, name, outer, inner) {
+    nestedTemplate(q, 'tmp' + name, outer, inner);
+    (nestedTemplateLater.pending = nestedTemplateLater.pending || []).push([q.number, name, outer, inner]);
+}
+
+function nestedTemplatesApply() {
+    for (let x of nestedTemplateLater.pending || []) nestedTemplate(questions[x[0]], x[1], x[2], x[3]);
+}
+
 function nestedTemplate(q, name, outer, inner) {
     let t = name + 'xc' + outer + 'xc' + inner;
     q.outputColumnTemplate = "'" + t + nestedSuffix(q.type);

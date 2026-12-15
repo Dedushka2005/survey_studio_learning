@@ -1029,16 +1029,17 @@ for (let d = 1; d <= {N_DIARIES}; d++) {{
     // имена второго уровня: QDr14bxc<дневник>xc<препарат> (автоимена системы для цикла в цикле не годятся)
     for (let A of questions[copy({DR['QDr14']})].getAll()) {{
         if (A.settings.disableRepeat) continue;
-        nestedTemplate(questions[copy({DR['QDr14b']}) * 100 + A.code], 'QDr14b', d, A.code);
-        nestedTemplate(questions[copy({DR['QDr15']}) * 100 + A.code], 'QDr15', d, A.code);
-        nestedTemplate(questions[copy({DR['QDr18']}) * 100 + A.code], 'QDr18', d, A.code);
-        nestedTemplate(questions[copy({DR['QDr19']}) * 100 + A.code], 'QDr19', d, A.code);
+        nestedTemplateLater(questions[copy({DR['QDr14b']}) * 100 + A.code], 'QDr14b', d, A.code);
+        nestedTemplateLater(questions[copy({DR['QDr15']}) * 100 + A.code], 'QDr15', d, A.code);
+        nestedTemplateLater(questions[copy({DR['QDr18']}) * 100 + A.code], 'QDr18', d, A.code);
+        nestedTemplateLater(questions[copy({DR['QDr19']}) * 100 + A.code], 'QDr19', d, A.code);
     }}
     for (let A of questions[copy({DR['QDr21']})].getAll()) {{
         if (A.settings.disableRepeat) continue;
-        nestedTemplate(questions[copy({DR['QDr22']}) * 100 + A.code], 'QDr22', d, A.code);
+        nestedTemplateLater(questions[copy({DR['QDr22']}) * 100 + A.code], 'QDr22', d, A.code);
     }}
 }}
+nestedTemplatesApply();   // настоящие имена — после всех repeat (система 1.4.1 проверяет повторы)
 
 // --------------------------------------------------------------------
 // Имена второго уровня (tools/ss_builder.py, NESTED_TEMPLATE_JS)

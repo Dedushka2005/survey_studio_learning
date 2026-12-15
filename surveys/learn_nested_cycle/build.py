@@ -98,9 +98,10 @@ for (let S of Q{SHOP}.getAll()) {{
     for (let I of questions[src].getAll()) {{
         if (I.settings.disableRepeat) continue;
         for (let base in NESTED_NAMES)
-            nestedTemplate(questions[(base * 10 + s) * 10 + I.code], NESTED_NAMES[base], s, I.code);
+            nestedTemplateLater(questions[(base * 10 + s) * 10 + I.code], NESTED_NAMES[base], s, I.code);
     }}
 }}
+nestedTemplatesApply();   // настоящие имена — после всех repeat (система 1.4.1 проверяет повторы)
 
 // --------------------------------------------------------------------
 // Функции имён второго уровня — здесь, в Подготовке (как в KB #S33), из tools/ss_builder.py
