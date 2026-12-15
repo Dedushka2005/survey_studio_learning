@@ -876,7 +876,7 @@
       "ExportedQuestionFlags": {},
       "ExportedSurveyFlags": {},
       "OutputColumnTemplate": "QDr8DYN",
-      "ScriptBeforeShow": "const DYN = { '11': 1, '22': 2, '33': 3, '12': 4, '13': 5, '23': 6, '21': 7, '32': 8, '31': 9 };\nlet code = DYN['' + dq(Q, 'QDr8').getCheckedCode() + dq(Q, 'QDr6').getCheckedCode()];\nif (code === undefined) return skip;\nQ.reset();\nQ[code].checked = true;\nreturn answered;",
+      "ScriptBeforeShow": "const DYN = { '11': 1, '22': 2, '33': 3, '21': 4, '31': 5, '32': 6, '12': 7, '23': 8, '13': 9 };\nlet code = DYN['' + dq(Q, 'QDr8').getCheckedCode() + dq(Q, 'QDr6').getCheckedCode()];\nif (code === undefined) return skip;\nQ.reset();\nQ[code].checked = true;\nreturn answered;",
       "AnswerList": "Динамика мигрени"
     },
     {
