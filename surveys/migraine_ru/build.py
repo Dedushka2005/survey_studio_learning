@@ -27,7 +27,7 @@ END_TEXT = 'Благодарим Вас за участие в опросе!'
 N_DIARIES = 4
 
 qnr = Questionnaire('Профилактическая терапия мигрени', cycle_sep=CYCLE_SEP,
-                    questionnaire_flags={'GenerateQuestionVariableByTemplate': True})
+                    )
 q, alist = qnr.q, qnr.alist
 
 OTHER_FIX = OTHER_TXT | FIXED          # «Другое (укажите)» в перемешиваемом списке
@@ -129,8 +129,8 @@ q(S4, 'Numeric', p('Сколько, в среднем, пациентов с <b>
                    '<b>стандартного рабочего месяца</b>?',
                    'Пожалуйста, укажите количество уникальных пациентов, а не визитов.'),
   name='QS4', AnswerNumberFrom=0, AnswerNumberTo=1000, after='''
-if (Q.openValueInt > QS3.openValueInt)
-    return error('Число пациентов с мигренью не может быть больше общего числа пациентов (' + QS3.openValueInt + ').');
+if (Q.openValueInt > Q130.openValueInt)
+    return error('Число пациентов с мигренью не может быть больше общего числа пациентов (' + Q130.openValueInt + ').');
 if (Q.openValueInt < 4) return screenOut();
 ''')
 
@@ -216,7 +216,7 @@ q(194, 'Email', p('Укажите свою электронную почту д�
 
 # ============================================================================ C — терапия мигрени
 C1, C2, C3, C4, C5, C6, C7, C8SRC, C8 = 210, 220, 230, 240, 250, 260, 270, 279, 280
-S4_VAR = "V['S4n'] = QS4.openValueInt;"
+S4_VAR = "V['S4n'] = Q140.openValueInt;"
 
 q(200, 'Information', p('<b>С – ТЕРАПИЯ МИГРЕНИ</b>',
                         'Следующие вопросы посвящены <b>{S4n}</b> пациентам с мигренью, которых Вы наблюдаете в '
@@ -231,8 +231,8 @@ q(C1, 'Table_Numeric', p('Распределите <b>{S4n}</b> пациенто
   name='QC1', comment='Количество пациентов с мигренью',
   RowList=alist('Группы мигрени', GROUPS3), AnswerNumberFrom=0, AnswerNumberTo=1000,
   AnswersSumControlTarget=1, AnswersSumControlMode='Exactly',
-  before=S4_VAR + '\nQ.answersSumControlTarget = QS4.openValueInt;',
-  after='return requireSum(Q, QS4.openValueInt);')
+  before=S4_VAR + '\nQ.answersSumControlTarget = Q140.openValueInt;',
+  after='return requireSum(Q, Q140.openValueInt);')
 
 q(C2, 'Table_Numeric', p('Сколько пациентов из каждой группы получают <b>профилактическую терапию мигрени</b>?',
                          f'<i>{PROF_DEF}</i>'),
@@ -241,15 +241,15 @@ q(C2, 'Table_Numeric', p('Сколько пациентов из каждой г
                                       + f' – {{C1x{c}}} пациентов' for c in GROUPS3}),
   AnswerNumberFrom=0, AnswerNumberTo=1000,
   before='''
-for (let c of [1, 2, 3]) V['C1x' + c] = numRow(QC1, c);
-showRowsWhere(Q, function (code) { return numRow(QC1, code) > 0; });
+for (let c of [1, 2, 3]) V['C1x' + c] = numRow(Q210, c);
+showRowsWhere(Q, function (code) { return numRow(Q210, code) > 0; });
 return Q.rows.hasVisible ? ok : skip;
 ''', after='''
 resetRowMarks(Q);
 for (let code of Q.rows.getVisibleCodes()) {
-    if (numRow(Q, code) > numRow(QC1, code))
+    if (numRow(Q, code) > numRow(Q210, code))
         return rowError(Q, code, 'Число пациентов, получающих профилактическую терапию, не может быть больше числа '
-            + 'пациентов в группе (' + numRow(QC1, code) + ').');
+            + 'пациентов в группе (' + numRow(Q210, code) + ').');
 }
 return ok;
 ''')
@@ -300,7 +300,7 @@ for it in qnr.answer_lists['Схемы C6']['AnswerItems']:
         it['GroupCode'] = 902
 
 
-def js_cond(groups, qname='QS6'):
+def js_cond(groups, qname='Q160'):
     parts = []
     for g in groups:
         s = ' || '.join(f'{qname}.isChecked({c})' for c in g)
@@ -315,14 +315,14 @@ q(C6, 'Table_Numeric', p('Из <b>{S4n}</b> пациентов с мигрень
   name='QC6', comment='Количество пациентов с мигренью, получающих профилактическую терапию',
   RowList='Схемы C6', AnswerNumberFrom=0, AnswerNumberTo=1000,
   AnswersSumControlTarget=1, AnswersSumControlMode='Exactly',
-  before=S4_VAR + '\nQ.answersSumControlTarget = QS4.openValueInt;\nQ.rows.hideAll();\n' + c6_show + '''
+  before=S4_VAR + '\nQ.answersSumControlTarget = Q140.openValueInt;\nQ.rows.hideAll();\n' + c6_show + '''
 Q.rows.show(98);
 Q.rows.show(901);
 for (let c of [6, 7, 8, 9, 10, 11]) {
     if (Q.rows[c].visible) Q.rows.show(902);
 }
 ''', after='''
-if (sumRows(Q) !== QS4.openValueInt) return requireSum(Q, QS4.openValueInt);
+if (sumRows(Q) !== Q140.openValueInt) return requireSum(Q, Q140.openValueInt);
 return requireRowText(Q, 98);
 ''')
 
@@ -336,12 +336,12 @@ q(C7, 'Table_Numeric', p('Каким образом в Вашей практик
       98: 'Другое (укажите)'}, {98: OTHER_ROW | OPT_ROW}),
   AnswerNumberFrom=0, AnswerNumberTo=1000, AnswersSumControlTarget=1, AnswersSumControlMode='Exactly',
   before='''
-let bta = numRow(QC6, 3) + numRow(QC6, 6) + numRow(QC6, 7);
+let bta = numRow(Q260, 3) + numRow(Q260, 6) + numRow(Q260, 7);
 if (bta === 0) return skip;
 V['BTAsum'] = bta;
 Q.answersSumControlTarget = bta;
 ''', after='''
-let bta = numRow(QC6, 3) + numRow(QC6, 6) + numRow(QC6, 7);
+let bta = numRow(Q260, 3) + numRow(Q260, 6) + numRow(Q260, 7);
 if (sumRows(Q) !== bta) return requireSum(Q, bta);
 return requireRowText(Q, 98);
 ''')
@@ -349,7 +349,7 @@ return requireRowText(Q, 98);
 # C8 — цикл по классам (не таблица): класс есть в S6 и у него есть пациенты в строках C6
 C8_ROWS = {1: [1, 6, 8, 10], 2: [2, 6, 8, 9], 3: [3, 6, 7], 4: [4, 7, 9, 10, 11], 5: [5, 7, 9, 10, 11]}
 c8_src = '\n'.join(
-    f"if (QS6.isChecked({c}) && ({' || '.join(f'numRow(QC6, {r}) > 0' for r in rows)})) Q[{c}].checked = true;"
+    f"if (Q160.isChecked({c}) && ({' || '.join(f'numRow(Q260, {r}) > 0' for r in rows)})) Q[{c}].checked = true;"
     for c, rows in C8_ROWS.items())
 q(C8SRC, 'MultipleChoice', p('СЛУЖЕБНЫЙ: классы для цикла C8 (S6 и пациенты в C6)'), name='QC8SRC',
   flags={'SkipExport': True}, AnswerList=alist('Классы', CLASSES),
@@ -385,7 +385,7 @@ q(D1, 'MultipleChoice', p('Какие препараты для <b>профил�
 drug_items = {c: n for c, (n, _) in DRUGS.items()}
 alist('Препараты', {**drug_items, 91: 'Другое (укажите)', 92: 'Другое (укажите)'},
       {91: OTHER_FIX, 92: OTHER_FIX})
-alist('Препараты D3', {**drug_items, 91: '{QD2.91T}', 92: '{QD2.92T}'})
+alist('Препараты D3', {**drug_items, 91: '{Q310.91T}', 92: '{Q310.92T}'})
 
 # «По алфавиту»: список уже по алфавиту, не перемешиваем (README, вопрос пользователю)
 q(D2, 'MultipleChoice', p('Какие из указанных препаратов для <b>профилактической</b> терапии мигрени '
@@ -400,7 +400,7 @@ return softWarning(Q, w !== '', w);
 q(D3, 'MultipleChoice', p('Какие из этих препаратов (с зарегистрированным в РФ показанием для применения в '
                           'профилактической терапии мигрени) для <b>профилактической терапии</b> пациентов с мигренью '
                           'Вы <b>когда-либо</b> использовали в своей практике? Возможно несколько ответов.'),
-  name='QD3', AnswerList='Препараты D3', before='Q.showOnly(QD2.getCheckedCodes());', after='''
+  name='QD3', AnswerList='Препараты D3', before='Q.showOnly(Q310.getCheckedCodes());', after='''
 let w = classWarnings(Q);
 return softWarning(Q, w !== '', w);
 ''')
@@ -410,7 +410,7 @@ q(D3DYS, 'MultipleChoice', p('СЛУЖЕБНЫЙ: в D3 отмечен Дисп�
   AnswerList=alist('Диспорт', {1: DYSPORT_NAME}), before='''
 Q.reset();
 for (let c of [91, 92]) {
-    if (QD3.isChecked(c) && isDysportOther(c)) Q[1].checked = true;
+    if (Q320.isChecked(c) && isDysportOther(c)) Q[1].checked = true;
 }
 return Q.isAnswered ? answered : skip;
 ''')
@@ -431,13 +431,13 @@ q(D3AE02, 'SingleChoice', p('Укажите возраст пациента:'), 
 q(D4, 'MultipleChoice', p('Какие из препаратов (с зарегистрированным в РФ показанием для применения в '
                           'профилактической терапии мигрени) для <b>профилактической терапии</b> пациентов с мигренью '
                           'Вы <b>регулярно</b> используете в своей практике? Возможно несколько ответов.'),
-  name='QD4', AnswerList='Препараты D3', before='Q.showOnly(QD3.getCheckedCodes());')
+  name='QD4', AnswerList='Препараты D3', before='Q.showOnly(Q320.getCheckedCodes());')
 
 q(D5, 'SingleChoice', p('Какой препарат (с зарегистрированным в РФ показанием для применения в профилактической '
                         'терапии мигрени) для <b>профилактической терапии</b> пациентов с мигренью Вы используете '
                         '<b>чаще всего</b>? Возможен один ответ.'),
   name='QD5', AnswerList='Препараты D3', before='''
-Q.showOnly(QD4.getCheckedCodes());
+Q.showOnly(Q330.getCheckedCodes());
 return autoAnswerIfSingle(Q);
 ''')
 
@@ -446,7 +446,7 @@ q(D6SRC, 'MultipleChoice', p('СЛУЖЕБНЫЙ: препараты для ци
   flags={'SkipExport': True}, AnswerList='Препараты D3', before='''
 Q.reset();
 for (let c of Q.answers.getCodes()) {
-    if (QD3.isChecked(c) && !QD4.isChecked(c)) Q[c].checked = true;
+    if (Q320.isChecked(c) && !Q330.isChecked(c)) Q[c].checked = true;
 }
 return Q.isAnswered ? answered : skip;
 ''')
@@ -460,7 +460,7 @@ q(D6, 'MultipleChoice', p('Ранее Вы указали, что для <b>пр
       4: 'Отсутствие данных по эффективности и переносимости, подтвержденных клиническими исследованиями',
       5: 'Недостаточность обучения технике инъекций', 6: 'Высокая стоимость препарата для пациента',
       7: 'Отказ пациента', 98: 'Другое (укажите)'}, {98: OTHER_FIX}),
-  before="V['D6prep'] = prepName(QD2, Q.sourceAnswerCode);")
+  before="V['D6prep'] = prepName(Q310, Q.sourceAnswerCode);")
 
 D6_COPY = f'questions[{D6} * 100 + Q.sourceAnswerCode]'
 q(D6AE00, 'SingleChoice', p('Хотели бы Вы сообщить дополнительную информацию по указанным Вами случаям, связанным с '
@@ -520,13 +520,13 @@ q(E2, 'Table_MultipleChoice', p('Теперь Вы видите список х�
                                 '«Ни один из перечисленных», если считаете, что данная характеристика не соответствует '
                                 'ни одному из перечисленных препаратов.'),
   name='QE2', RowList='Характеристики',
-  AnswerList=alist('Препараты E2', {**{c: DRUGS[c][0] for c in E2_DRUGS}, 91: '{QD2.91T}', 92: '{QD2.92T}',
+  AnswerList=alist('Препараты E2', {**{c: DRUGS[c][0] for c in E2_DRUGS}, 91: '{Q310.91T}', 92: '{Q310.92T}',
                                     97: 'Ни один из перечисленных'}, {97: BLOCKING}),
   before=f'''
 // только препараты из таблицы, которые врач знает (D2), + «Ни один»
 Q.columns.hideAll();
 for (let c of {E2_DRUGS + list(OTHER_DRUGS)}) {{
-    if (QD2.isChecked(c)) Q.columns.show(c);
+    if (Q310.isChecked(c)) Q.columns.show(c);
 }}
 if (!Q.columns.hasVisible) return skip;
 Q.columns.show(97);
@@ -984,7 +984,7 @@ const CLASS_NAMES = {{ {class_names_js} }};
 function classWarnings(q) {{
     let msgs = [];
     for (let k in CLASS_DRUGS) {{
-        if (!QS6.isChecked(Number(k))) continue;
+        if (!Q160.isChecked(Number(k))) continue;
         if (CLASS_DRUGS[k].some(function (d) {{ return q.isChecked(d); }})) continue;
         msgs.push('Вы не отметили ни одного препарата из класса ' + CLASS_NAMES[k][0] + ' в этом вопросе. Ранее Вы '
             + 'отмечали, что назначаете ' + CLASS_NAMES[k][1] + ' в Вашей практике для лечения пациентов с мигренью.');
@@ -998,8 +998,8 @@ const DYSPORT_ALIASES = {json.dumps(DYSPORT_ALIASES, ensure_ascii=False)};
 
 function isDysportOther(code) {{
     if (code !== 91 && code !== 92) return false;
-    if (!QD2.isChecked(code)) return false;
-    return fuzzyFindByAliases(QD2[code].openValueTxt, {{ 1: DYSPORT_ALIASES }}, [1]).length > 0;
+    if (!Q310.isChecked(code)) return false;
+    return fuzzyFindByAliases(Q310[code].openValueTxt, {{ 1: DYSPORT_ALIASES }}, [1]).length > 0;
 }}
 '''
 

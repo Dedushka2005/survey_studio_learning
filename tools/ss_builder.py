@@ -75,10 +75,9 @@ CYCLE_SEP = 'xc'
 #   RATExc1xc3xr2 (✅ выгрузка, тест 3 surveys/learn_nested_cycle, 02.12.2026).
 # Апостроф (буквальный шаблон) — только в основном шаблоне: в OVN/OVT он остаётся в имени и выгрузка падает.
 NESTED_TEMPLATE_JS = """
-// С версии системы 1.4.1 (15.12.2026) questions.repeat() сразу проверяет, что имена не повторяются, а автоимя второго
-// уровня — внутренний код дважды ('ИМЯxc1xc1' у внешней итерации 2) — совпадает с нашим именем внешней итерации 1:
-// «Вопрос с шаблоном QDr14bxc1xc1 встречается в анкете более одного раза». Поэтому между repeat() — временные имена
-// (nestedTemplateLater), настоящие — после всех repeat() одним вызовом nestedTemplatesApply().
+// Анкета с циклом в цикле — БЕЗ флага GenerateQuestionVariableByTemplate (система 1.4.1, 15.12.2026): с ним repeat()
+// падает «Вопрос с шаблоном ИМЯxc1xc1 встречается в анкете более одного раза» (шпаргалка, раздел 8).
+// nestedTemplateLater — временное имя сразу после repeat, настоящие — nestedTemplatesApply() после всех repeat.
 function nestedTemplateLater(q, name, outer, inner) {
     nestedTemplate(q, 'tmp' + name, outer, inner);
     (nestedTemplateLater.pending = nestedTemplateLater.pending || []).push([q.number, name, outer, inner]);
@@ -410,6 +409,8 @@ class Questionnaire:
         by_name = data.get('ExportedQuestionnaireFlags', {}).get('GenerateQuestionVariableByTemplate')
         names = {x['OutputColumnTemplate'] for x in data['Questions']
                  if by_name and x.get('OutputColumnTemplate') and '{' not in x['OutputColumnTemplate']}
+        all_names = {x['OutputColumnTemplate'] for x in data['Questions']
+                     if x.get('OutputColumnTemplate') and re.fullmatch(r'Q[A-Za-z]\w*', x['OutputColumnTemplate'])}
         problems = []
 
         def known(token):
@@ -431,6 +432,10 @@ class Questionnaire:
             for token in set(re.findall(r'\b([QS]\d\w*)\b', code)):
                 if not known(token):
                     problems.append(f'{where}: неизвестный вопрос {token}')
+            if not by_name:   # имя шаблона без флага — в скрипте не переменная
+                for token in set(re.findall(r'\b([A-Za-z]\w*)\b', code)) & all_names:
+                    problems.append(f'{where}: имя вопроса {token} без флага GenerateQuestionVariableByTemplate '
+                                    f'— писать Q<номер>')
         for x in data['Questions']:
             conds = [x.get('Condition') or '']
             conds += [a.get('Condition') or '' for k in ('BeforeShowActions', 'AfterAnswerActions')
