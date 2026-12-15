@@ -74,6 +74,14 @@ CYCLE_SEP = 'xc'
 # а после ВСЕХ repeat — nestedTemplatesApply()  ->  FREQxc1xc3, FREQxc1xc3_9T,
 #   RATExc1xc3xr2 (✅ выгрузка, тест 3 surveys/learn_nested_cycle, 02.12.2026).
 # Апостроф (буквальный шаблон) — только в основном шаблоне: в OVN/OVT он остаётся в имени и выгрузка падает.
+# CSS анкеты: переносы строк '\n' в тексте error() (без него — одной строкой, <br> показывается как есть).
+# ✅ Тест мигрени 15.12.2026: работает только вариант без пробела (оба атрибута на одном элементе).
+ERROR_CSS = """/* Переносы строк (\\n) в сообщениях об ошибках */
+[data-part='alert'][data-alert='error'] {
+    white-space: pre-line;
+}
+"""
+
 NESTED_TEMPLATE_JS = """
 // Анкета с циклом в цикле — БЕЗ флага GenerateQuestionVariableByTemplate (система 1.4.1, 15.12.2026): с ним repeat()
 // падает «Вопрос с шаблоном ИМЯxc1xc1 встречается в анкете более одного раза» (шпаргалка, раздел 8).
@@ -299,11 +307,14 @@ class Questionnaire:
             data['ColumnCodeTemplateSeparator'] = '_'
             data['RowCodeTemplateSeparator'] = 'xr'
             data['CycleTemplateSeparator'] = self.cycle_sep
+        css = self.css
+        if self.cycle_sep and ERROR_CSS.strip() not in css:   # новые анкеты: переносы \n в тексте error()
+            css = ERROR_CSS + css
         for key, value in (('ScriptPreProcessing', self.preprocessing),
                            ('ScriptPostProcessing', self.postprocessing),
                            ('ScriptBeforeShow', self.before_show),
                            ('ScriptAfterAnswer', self.after_answer),
-                           ('ScriptCSS', self.css)):
+                           ('ScriptCSS', css)):
             if value.strip():
                 data[key] = value.strip()
         data['Questions'] = self.questions

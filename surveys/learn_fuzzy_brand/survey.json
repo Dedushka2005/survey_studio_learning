@@ -15,6 +15,7 @@
   "ColumnCodeTemplateSeparator": "_",
   "RowCodeTemplateSeparator": "xr",
   "CycleTemplateSeparator": "xc",
+  "ScriptCSS": "/* Переносы строк (\\n) в сообщениях об ошибках */\n[data-part='alert'][data-alert='error'] {\n    white-space: pre-line;\n}",
   "Questions": [
     {
       "OrderIdx": 1,

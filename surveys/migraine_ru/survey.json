@@ -17,7 +17,7 @@
   "CycleTemplateSeparator": "xc",
   "ScriptPreProcessing": "// Строки таблиц в случайном порядке: E1, E2, F2\nQ400.rows.randomize();\nQ410.rows.randomize();\nQ520.rows.randomize();\n// C6: монотерапия перемешивается внутри, комбинированная — парами 6-7, 8-9, 10-11\nQ260.rows.randomizeFromTo(1, 5);\nQ260.rows.randomizeGroups([[6, 7], [8, 9], [10, 11]]);\n\n// Циклы основной анкеты\nquestions.repeat(280, 280, 279);            // C8 по классам\nquestions.repeat(350, 353, 349);        // D6 (+ D6AE00–02) по препаратам\n\n// Дневники: внешний цикл, затем в каждом дневнике — циклы по препаратам (цикл в цикле, шпаргалка, раздел 8)\nquestions.repeat(5000, 5990, 600);\n\nfor (let d = 1; d <= 4; d++) {\n    let copy = function (base) { return base * 10 + d; };\n    questions.repeat(copy(5142), copy(5150), copy(5140));   // A: Q14б, Q15\n    questions.repeat(copy(5180), copy(5190), copy(5140));   // B: Q18, Q19\n    questions.repeat(copy(5220), copy(5220), copy(5210));   // C: Q22\n\n    // имена второго уровня: QDr14bxc<дневник>xc<препарат> (автоимена системы для цикла в цикле не годятся)\n    for (let A of questions[copy(5140)].getAll()) {\n        if (A.settings.disableRepeat) continue;\n        nestedTemplateLater(questions[copy(5142) * 100 + A.code], 'QDr14b', d, A.code);\n        nestedTemplateLater(questions[copy(5150) * 100 + A.code], 'QDr15', d, A.code);\n        nestedTemplateLater(questions[copy(5180) * 100 + A.code], 'QDr18', d, A.code);\n        nestedTemplateLater(questions[copy(5190) * 100 + A.code], 'QDr19', d, A.code);\n    }\n    for (let A of questions[copy(5210)].getAll()) {\n        if (A.settings.disableRepeat) continue;\n        nestedTemplateLater(questions[copy(5220) * 100 + A.code], 'QDr22', d, A.code);\n    }\n}\nnestedTemplatesApply();   // настоящие имена — после всех repeat (система 1.4.1 проверяет повторы)\n\n// --------------------------------------------------------------------\n// Имена второго уровня (tools/ss_builder.py, NESTED_TEMPLATE_JS)\n\n// Анкета с циклом в цикле — БЕЗ флага GenerateQuestionVariableByTemplate (система 1.4.1, 15.12.2026): с ним repeat()\n// падает «Вопрос с шаблоном ИМЯxc1xc1 встречается в анкете более одного раза» (шпаргалка, раздел 8).\n// nestedTemplateLater — временное имя сразу после repeat, настоящие — nestedTemplatesApply() после всех repeat.\nfunction nestedTemplateLater(q, name, outer, inner) {\n    nestedTemplate(q, 'tmp' + name, outer, inner);\n    (nestedTemplateLater.pending = nestedTemplateLater.pending || []).push([q.number, name, outer, inner]);\n}\n\nfunction nestedTemplatesApply() {\n    for (let x of nestedTemplateLater.pending || []) nestedTemplate(questions[x[0]], x[1], x[2], x[3]);\n}\n\nfunction nestedTemplate(q, name, outer, inner) {\n    let t = name + 'xc' + outer + 'xc' + inner;\n    q.outputColumnTemplate = \"'\" + t + nestedSuffix(q.type);\n    q.outputColumnTemplateOVN = t + nestedSuffix(q.type, 'N');\n    q.outputColumnTemplateOVT = t + nestedSuffix(q.type, 'T');\n}\n\nfunction nestedSuffix(type, ov) {\n    let o = ov || '';\n    switch (type) {\n        case QuestionTypeIds.SingleChoice:\n        case QuestionTypeIds.Dropdown_SingleChoice:\n            return ov ? '_{1}' + ov : '';\n        case QuestionTypeIds.MultipleChoice:\n        case QuestionTypeIds.Dropdown_MultipleChoice:\n        case QuestionTypeIds.Ranking:\n        case QuestionTypeIds.ClickTest_Text:\n            return '_{1}' + o;\n        case QuestionTypeIds.Table_Text:\n        case QuestionTypeIds.Table_Numeric:\n        case QuestionTypeIds.Table_Rating:\n        case QuestionTypeIds.Table_Slider:\n            return 'xr{2}' + o;\n        case QuestionTypeIds.Table_SingleChoice:\n        case QuestionTypeIds.MaxDiff:\n            return ov ? 'xr{2}_{1}' + ov : 'xr{2}';\n        case QuestionTypeIds.Table_MultipleChoice:\n            return 'xr{2}_{1}' + o;\n    }\n    return '';\n}",
   "ScriptPostProcessing": "if (interview.result == InterviewResult.Overquoting) {\n    return exit(\"К сожалению, мы уже набрали достаточное число участников. Будем рады Вашему участию в других наших исследованиях!\");\n}",
-  "ScriptCSS": "[data-part='alert'] [data-alert='error'],\n[data-part='alert'][data-alert='error'] {\n    white-space: pre-line;\n}",
+  "ScriptCSS": "/* Переносы строк (\\n) в сообщениях об ошибках */\n[data-part='alert'][data-alert='error'] {\n    white-space: pre-line;\n}",
   "Questions": [
     {
       "OrderIdx": 1,
@@ -818,7 +818,7 @@
       "ExportedSurveyFlags": {},
       "OutputColumnTemplate": "QDr6a",
       "Comment": "Дневник № {answerText} на пациента с мигренью",
-      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 1, 0, 12, 'месяцев') || openNumRangeMsg(Q, 2, 1, age, 'лет');\nif (msg) return error(msg);",
+      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 1, 0, 11, 'месяцев') || openNumRangeMsg(Q, 2, 1, age, 'лет');\nif (msg) return error(msg);",
       "AnswerList": "Мес/лет/нет данных",
       "CommentPlacement": "AboveQuestion"
     },
@@ -843,7 +843,7 @@
       "ExportedSurveyFlags": {},
       "OutputColumnTemplate": "QDr6b",
       "Comment": "Дневник № {answerText} на пациента с мигренью",
-      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 12, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
+      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 11, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
       "AnswerList": "Лет/мес/нет данных",
       "CommentPlacement": "AboveQuestion"
     },
@@ -926,7 +926,7 @@
       "ExportedSurveyFlags": {},
       "OutputColumnTemplate": "QDr11",
       "Comment": "Дневник № {answerText} на пациента с мигренью",
-      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 12, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
+      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 11, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
       "AnswerList": "Q11 время",
       "CommentPlacement": "AboveQuestion"
     },
@@ -940,7 +940,7 @@
       "OutputColumnTemplate": "QDr12",
       "Comment": "Дневник № {answerText} на пациента с мигренью",
       "ScriptBeforeShow": "if (dq(Q, 'QDr11').isChecked(97)) return skip;",
-      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 12, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
+      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 11, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
       "AnswerList": "Q12 время",
       "CommentPlacement": "AboveQuestion"
     },

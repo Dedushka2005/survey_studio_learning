@@ -664,9 +664,9 @@ def dr(number, qtype, text, name, comment=True, **kw):
 
 
 def months_years(code_years, code_months):
-    """Проверка чисел «лет / мес.»: месяцы 0–12, годы 1–возраст пациента (QDr1)."""
+    """Проверка чисел «лет / мес.»: месяцы 0–11 (12 — это уже год; пользователь, тест 15.12.2026), годы 1–возраст (QDr1)."""
     return (f"let age = dq(Q, 'QDr1').openValueInt;\n"
-            f"let msg = openNumRangeMsg(Q, {code_months}, 0, 12, 'месяцев') || "
+            f"let msg = openNumRangeMsg(Q, {code_months}, 0, 11, 'месяцев') || "
             f"openNumRangeMsg(Q, {code_years}, 1, age, 'лет');\n"
             "if (msg) return error(msg);")
 
@@ -1030,14 +1030,7 @@ nestedTemplatesApply();   // настоящие имена — после все
 // Имена второго уровня (tools/ss_builder.py, NESTED_TEMPLATE_JS)
 ''' + NESTED_TEMPLATE_JS
 
-# Переносы строк (\n) в тексте error(): без CSS система склеивает их в одну строку, <br> показывает как есть
-# (тест 15.12.2026). Селектор — из kb/cawi_3014 («только сообщения об ошибках»); второй вариант — если оба атрибута
-# на одном элементе.
-qnr.css = '''[data-part='alert'] [data-alert='error'],
-[data-part='alert'][data-alert='error'] {
-    white-space: pre-line;
-}
-'''
+# CSS переносов в тексте error() ставит ss_builder (ERROR_CSS) — во всех новых анкетах
 
 if __name__ == '__main__':
     qnr.save(os.path.join(HERE, 'survey.json'))
