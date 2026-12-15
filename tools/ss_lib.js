@@ -222,6 +222,20 @@ function otherChoiceRow(q, code) {
     return ok;
 }
 
+// Число в открытом поле варианта ответа (OpenValueNum) в пределах min–max: у варианта своих границ нет,
+// AnswerNumberFrom/To — одни на весь вопрос. Возвращает текст ошибки или '' (вариант не выбран / число в порядке).
+// Использование в скрипте после ответа (месяцы 0–12, годы 1–возраст):
+//   let msg = openNumRangeMsg(Q, 1, 0, 12, 'месяцев') || openNumRangeMsg(Q, 2, 1, age, 'лет');
+//   if (msg) return error(msg);
+function openNumRangeMsg(q, code, min, max, what) {
+    if (!q.isChecked(code)) return '';
+    let v = q[code].openValueNum;
+    if (v === undefined || v === null || isNaN(v) || v < min || v > max) {
+        return 'Укажите число ' + what + ' от ' + min + ' до ' + max + '.';
+    }
+    return '';
+}
+
 // Нестрогая проверка: при первом «Далее» показать предупреждение, при повторном нажатии
 // с теми же ответами — пропустить. Если ответ изменили и условие снова выполняется — предупредить снова.
 // Использование в скрипте после ответа:
@@ -311,7 +325,8 @@ function fuzzyFindByAliases(text, aliases, codes) {
     for (let code of codes) {
         let list = aliases[code] || [];
         let hit = list.some(function (a) {
-            if (joined.indexOf(a) > -1) return true;
+            // короткие варианты (дисп, дсп, д-т) — только целым словом или парой слов, не кусочком текста
+            if (a.length >= 5 && joined.indexOf(a) > -1) return true;
             let tol = a.length >= 8 ? 2 : (a.length >= 5 ? 1 : 0);
             return parts.some(function (w) {
                 return Math.abs(w.length - a.length) <= tol && levenshtein(w, a) <= tol;

@@ -1,0 +1,3982 @@
+{
+  "Magic": "SS2EQN",
+  "Version": "2.4",
+  "Name": "Профилактическая терапия мигрени",
+  "ExportedQuestionnaireFlags": {
+    "AddSubstitutionsToTemplates": true,
+    "RunInNewService": true,
+    "GenerateQuestionVariableByTemplate": true
+  },
+  "ExportedSurveyFlags": {
+    "HideQuestionNumbers": false,
+    "HideAnswerCodes": true
+  },
+  "ScriptGlobalFunctions": "// ============================================================================\n// Общая библиотека функций для анкет SURVEYSTUDIO\n// Вставляется в раздел «Функции» анкеты генератором (tools/ss_builder.py).\n// Тексты \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\" и \"Благодарим вас за уделенное время! До свидания.\" подставляются при сборке.\n// ============================================================================\n\n// Скринаут с результатом «Скрининг» (не подходит по критериям отбора).\n// Использование в скрипте после ответа: if (Q.isChecked(3)) return screenOut();\nfunction screenOut() {\n    return exitWithResult(InterviewResult.Screening, \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\");\n}\n\n// Отказ от участия с результатом «Завершено».\nfunction refuseOut() {\n    return exitWithResult(InterviewResult.Exited, \"Благодарим вас за уделенное время! До свидания.\");\n}\n\n// Число в строке табличного числового вопроса (0, если строка скрыта или пуста).\nfunction numRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return 0;\n    let v = row.answer.openValueNum;\n    return v === undefined ? 0 : v;\n}\n\n// Сумма чисел во всех видимых строках табличного числового вопроса.\nfunction sumRows(q) {\n    let total = 0;\n    for (let code of q.rows.getCodes()) total += numRow(q, code);\n    return total;\n}\n\n// Показать только строки, для кодов которых predicate(code) вернул true.\n// Пример: showRowsWhere(Q, function (code) { return numRow(Q10, code) > 0; });\nfunction showRowsWhere(q, predicate) {\n    q.rows.hideAll();\n    for (let code of q.rows.getCodes()) {\n        if (predicate(code)) q.rows.show(code);\n    }\n}\n\n// Показать только варианты ответа, для кодов которых predicate(code) вернул true.\nfunction showAnswersWhere(q, predicate) {\n    q.answers.hideAll();\n    for (let code of q.answers.getCodes()) {\n        if (predicate(code)) q.answers.show(code);\n    }\n}\n\n// Строка «Другое» числовой таблицы: если указано число > 0 — требовать уточнение текста,\n// если вписан текст — требовать число. Строку можно сделать необязательной флагом CustomRowValidation.\n// Использование в скрипте после ответа: return requireRowText(Q, 98);\nfunction requireRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let v = row.answer.openValueNum;\n    if (v !== undefined && v > 0 && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    if (row.openValueTxt && v === undefined) {\n        return error('Пожалуйста, укажите значение для варианта «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// Подставить текст «Другое» из строки вопроса src в текст строки вопроса dst.\nfunction copyOtherText(src, dst, code) {\n    if (dst.rows[code] === undefined || src.rows[code] === undefined) return;\n    let txt = src.rows[code].openValueTxt;\n    setTexts(dst.rows[code], {ru: txt ? 'Другое: ' + txt : 'Другое', en: txt ? 'Other: ' + txt : 'Other'});\n}\n\n// Текст выбранных ответов через запятую (для «другого» — вписанный текст).\nfunction checkedText(q) {\n    let parts = [];\n    for (let a of q.getChecked()) {\n        parts.push(a.settings.openValueTxt && a.openValueTxt ? a.openValueTxt : a.plainText);\n    }\n    return parts.join(', ');\n}\n\n// ---------------------------------------------------------------------------\n// Автоответ, если после фильтра остался один вариант (приём из анкеты пользователя)\n// Использовать только там, где единственный вариант — логически вынужденный ответ\n// («чаще всего» из одного регулярно назначаемого, ранжирование одной компании и т.п.).\n// ---------------------------------------------------------------------------\n\n// Вопрос с выбором: один видимый вариант — отметить и не показывать; ни одного — пропустить.\n// Использование в скрипте перед показом:\n//   Q.showOnly(Q23.getCheckedCodes());\n//   return autoAnswerIfSingle(Q);\nfunction autoAnswerIfSingle(q) {\n    let codes = q.answers.getVisibleCodes();\n    if (codes.length === 1) {\n        q[codes[0]].checked = true;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Числовая таблица (доли, сумма = total): одна видимая строка — вписать total и не показывать.\n// Использование: showRowsWhere(Q, …); return autoFillIfSingle(Q, 100);\nfunction autoFillIfSingle(q, total) {\n    let codes = q.rows.getVisibleCodes();\n    if (codes.length === 1) {\n        q.rows[codes[0]].answer.openValueNum = total;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Проверка суммы видимых строк числовой таблицы (скрипт после ответа).\n// Использование: return requireSum(Q, 100);  или  return requireSum(Q, Q16.openValueInt);\nfunction requireSum(q, target) {\n    let total = +sumRows(q).toFixed(2);\n    if (total !== target) {\n        return error('Сумма значений должна быть равна ' + target + '. Сейчас: ' + total + '.');\n    }\n    return ok;\n}\n\n// Выделить строку таблицы красным и вернуть ошибку (скрипт после ответа).\n// Перед проверками вызвать resetRowMarks(Q), чтобы снять старые выделения.\n//   resetRowMarks(Q);\n//   if (…) return rowError(Q, code, 'Ранее вы сказали, что …');\nfunction rowError(q, code, message) {\n    rewrapText(q.rows[code], t => '<font color=\"red\"><b>' + t + '</b></font>');\n    return error(message);\n}\n\nfunction resetRowMarks(q) {\n    for (let row of q.rows.getVisible()) rewrapText(row, t => t);\n}\n\n// ---- Многоязычные анкеты ----\n// Присвоить .text в многоязычной анкете нельзя («Unable to edit text in a multilingual survey»):\n// текст меняется отдельно для каждого языка через textLocalizations. Для такой анкеты в «Функциях»\n// объявить список языков:  const LANGS = [Language.ru, Language.en];\n// Без LANGS функции ниже работают как в обычной анкете (через .text).\n\n// Изменить текст вопроса/ответа/строки/колонки: f(старый текст) -> новый, для каждого языка.\n//   editText(Q.rows[5], t => '<b>' + t + '</b>');\nfunction editText(obj, f) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = f(String(obj.text));\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = f(String(obj.textLocalizations[L]));\n}\n\n// Задать текст явно для каждого языка: setTexts(Q[99], {ru: 'Ни один из перечисленных', en: 'None of the above'})\nfunction setTexts(obj, texts) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = texts.ru;\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = texts[L];\n}\n\n// Заменить текст на wrap(текст без разметки) — для подсветки строк (rowError / resetRowMarks).\nfunction rewrapText(obj, wrap) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = wrap(obj.plainText);\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = wrap(stripTags(obj.textLocalizations[L]));\n}\n\nfunction stripTags(s) {\n    return String(s).replace(/<[^>]*>/g, '');\n}\n\n// Текст на языке респондента (для error(), переменных подстановки): tr({ru: 'Ошибка', en: 'Error'})\nfunction tr(texts) {\n    let lang = String(getCurrentLanguage());\n    return texts[lang] !== undefined ? texts[lang] : texts.ru;\n}\n\n// Строка «Другое» таблицы с НЕСКОЛЬКИМИ ответами (галочку респондент снимает сам):\n// вписан текст — нужен ответ в строке; есть ответ — нужен текст.\n// Для таблицы с ОДНИМ ответом — otherChoiceRow() (там радиокнопку без текста иначе не снять).\nfunction requireChoiceRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let answered = row.getCheckedCodes().length > 0;\n    if (row.openValueTxt && !answered) {\n        return error('Пожалуйста, дайте ответ в строке «' + row.plainText + '»');\n    }\n    if (answered && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// ✅ СТАНДАРТ для строки «Другое (укажите)» в таблице с ОДНИМ ответом (HCP Q8, проверено 12.10.2026).\n// В таблице с несколькими ответами — requireChoiceRowText().\n// Снять радиокнопку в таблице респондент не может (скриптом в браузере тоже нельзя), поэтому снимаем на сервере:\n// вписан текст без ответа — ошибка; ответ без текста — один раз предупреждаем,\n// при повторном «Далее» с тем же ответом снимаем отметки строки.\n// Использование в скрипте после ответа: return otherChoiceRow(Q, 96);\n// Если в вопросе есть и другие проверки — их раньше, а otherChoiceRow последней строкой (return otherChoiceRow(…)).\n// Строка — флаги OTHER_CHOICE_ROW из ss_builder (необязательная, с текстом, не перемешивается).\nfunction otherChoiceRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'otherRow_' + q.number + '_' + code;\n    let checked = row.getCheckedCodes();\n    if (row.openValueTxt) {\n        V[key] = '';\n        if (checked.length === 0) return error('Пожалуйста, дайте ответ в строке «Другое»');\n        return ok;\n    }\n    if (checked.length === 0) { V[key] = ''; return ok; }\n    if (V[key] !== checked.join(',')) {\n        V[key] = checked.join(',');\n        return error('Вы не вписали свой вариант в строке «Другое». '\n            + 'Если нажмете «Далее», ответ в этой строке будет удален.');\n    }\n    V[key] = '';\n    for (let c of checked) row[c].checked = false;\n    return ok;\n}\n\n// Число в открытом поле варианта ответа (OpenValueNum) в пределах min–max: у варианта своих границ нет,\n// AnswerNumberFrom/To — одни на весь вопрос. Возвращает текст ошибки или '' (вариант не выбран / число в порядке).\n// Использование в скрипте после ответа (месяцы 0–12, годы 1–возраст):\n//   let msg = openNumRangeMsg(Q, 1, 0, 12, 'месяцев') || openNumRangeMsg(Q, 2, 1, age, 'лет');\n//   if (msg) return error(msg);\nfunction openNumRangeMsg(q, code, min, max, what) {\n    if (!q.isChecked(code)) return '';\n    let v = q[code].openValueNum;\n    if (v === undefined || v === null || isNaN(v) || v < min || v > max) {\n        return 'Укажите число ' + what + ' от ' + min + ' до ' + max + '.';\n    }\n    return '';\n}\n\n// Нестрогая проверка: при первом «Далее» показать предупреждение, при повторном нажатии\n// с теми же ответами — пропустить. Если ответ изменили и условие снова выполняется — предупредить снова.\n// Использование в скрипте после ответа:\n//   return softWarning(Q, Q.rows.getVisible().some(r => r.answer.openValueNum > 12),\n//                      'Вы указали больше 12. Проверьте, пожалуйста, верно ли указано число.');\nfunction softWarning(q, condition, message) {\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'softWarning_' + q.number;\n    if (!condition) { V[key] = ''; return ok; }\n    let signature = answerSignature(q);\n    if (V[key] === signature) return ok;\n    V[key] = signature;\n    return error(message);\n}\n\n// Строка-«слепок» ответа на вопрос (для softWarning): числа/тексты строк, открытые значения, коды.\nfunction answerSignature(q) {\n    let parts = [];\n    try {\n        for (let row of q.rows.getVisible()) {\n            parts.push(row.code + ':' + row.answer.openValueNum + ':' + row.answer.openValueTxt + ':' + row.openValueTxt);\n        }\n    } catch (e) { }\n    try { parts.push(String(q.openValueNum) + ':' + String(q.openValueTxt)); } catch (e) { }\n    try { parts.push(q.getCheckedCodes().join(',')); } catch (e) { }\n    return parts.join('|');\n}\n\n// ❌ УСТАРЕЛО: SURVEYSTUDIO не умеет фильтровать варианты в «Таблица: выпадающий список» (ответ поддержки).\n// Оставлено только для совместимости со старой анкетой Aesthetics RU. В новых анкетах не использовать.\nfunction filterDropdown(q, codes) {\n    if (codes.length === 0) return;\n    let isDropdownList = function (list) {\n        return list !== undefined && list.getCodes().indexOf(900) === -1 && list.count > 1;\n    };\n    try {\n        if (isDropdownList(q.answers)) { q.answers.showOnly(codes); return; }\n    } catch (e) { }\n    for (let row of q.rows.getAll()) {\n        try {\n            if (isDropdownList(row.answers)) row.answers.showOnly(codes);\n        } catch (e) { }\n    }\n}\n\n// Найти в тексте упоминания по словарю синонимов { код: ['вариант1', 'вариант2'] }.\n// Регистр, пробелы и знаки препинания не учитываются. Возвращает массив кодов.\nfunction findByAliases(text, aliases, codes) {\n    let norm = String(text).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]/g, '');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        for (let a of list) {\n            if (norm.indexOf(a) > -1) { found.push(code); break; }\n        }\n    }\n    return found;\n}\n\n// Расстояние Левенштейна: сколько букв надо вставить, удалить или заменить, чтобы из a получить b.\nfunction levenshtein(a, b) {\n    let prev = [];\n    for (let j = 0; j <= b.length; j++) prev.push(j);\n    for (let i = 1; i <= a.length; i++) {\n        let cur = [i];\n        for (let j = 1; j <= b.length; j++) {\n            let cost = a[i - 1] === b[j - 1] ? 0 : 1;\n            cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost));\n        }\n        prev = cur;\n    }\n    return prev[b.length];\n}\n\n// Нечёткий поиск марок в открытом ответе: как findByAliases, но прощает опечатки.\n// aliases: { код: ['диспорт', 'dysport'] } — варианты строчными буквами, без пробелов.\n// Регистр, ё/е, пробелы и знаки не важны; слово считается совпавшим, если отличается от варианта\n// не больше чем на 1 букву (вариант 5-7 букв) или на 2 буквы (8 и больше); короче 5 букв — только точно.\n// Слова проверяются и попарно слитно («дис порт»). Возвращает массив найденных кодов.\nfunction fuzzyFindByAliases(text, aliases, codes) {\n    let norm = String(text || '').toLowerCase().replace(/ё/g, 'е');\n    let words = norm.split(/[^a-zа-я]+/).filter(function (w) { return w.length > 0; });\n    let parts = words.slice();\n    for (let i = 0; i + 1 < words.length; i++) parts.push(words[i] + words[i + 1]);\n    let joined = words.join('');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        let hit = list.some(function (a) {\n            // короткие варианты (дисп, дсп, д-т) — только целым словом или парой слов, не кусочком текста\n            if (a.length >= 5 && joined.indexOf(a) > -1) return true;\n            let tol = a.length >= 8 ? 2 : (a.length >= 5 ? 1 : 0);\n            return parts.some(function (w) {\n                return Math.abs(w.length - a.length) <= tol && levenshtein(w, a) <= tol;\n            });\n        });\n        if (hit) found.push(code);\n    }\n    return found;\n}\n\n// ===== Функции этой анкеты =====\n\n// ---- Дневники (цикл × 4, внутри — циклы по препаратам) ----\n// Номер вопроса-шаблона дневника по имени\nconst DR_BASE = { 'QDrIN': 5000, 'QDr1': 5010, 'QDr2': 5020, 'QDr4': 5040, 'QDr5': 5050, 'QDr6': 5060, 'QDr6a': 5061, 'QDr6aM': 5062, 'QDr6b': 5063, 'QDr6bM': 5064, 'QDr8': 5080, 'QDr8DYN': 5081, 'QDr8GRP': 5082, 'QDr9': 5090, 'QDr10': 5100, 'QDr11': 5110, 'QDr12': 5120, 'QDr13': 5130, 'QDrTC': 5135, 'QDr14': 5140, 'QDr14a': 5141, 'QDr14b': 5142, 'QDr15': 5150, 'QDr16': 5160, 'QDr17DOSE': 5170, 'QDr17FREQ': 5171, 'QDr18': 5180, 'QDr19': 5190, 'QDrTP': 5195, 'QDr20': 5200, 'QDr21': 5210, 'QDr22': 5220, 'QDrEND': 5990 };\n\n// Номер дневника для копии вопроса: первый уровень — «шаблон × 10 + дневник» (5 цифр),\n// второй (по препаратам) — «(шаблон × 10 + дневник) × 100 + препарат» (7 цифр)\nfunction diaryNo(q) {\n    return q.number >= 1000000 ? ((q.number / 100) | 0) % 10 : q.number % 10;\n}\n\n// Вопрос того же дневника: dq(Q, 'QDr11')\nfunction dq(q, name) {\n    return questions[DR_BASE[name] * 10 + diaryNo(q)];\n}\n\n// Вопрос второго уровня того же дневника и того же препарата: dqi(Q, 'QDr18')\nfunction dqi(q, name) {\n    return questions[(DR_BASE[name] * 10 + diaryNo(q)) * 100 + q.sourceAnswerCode];\n}\n\n// Название препарата из списка вопроса (для «Другое» — вписанный текст)\nfunction prepName(q, code) {\n    let a = q[code];\n    return a.settings.openValueTxt ? a.openValueTxt : a.plainText;\n}\n\n// ---- D2/D3: S6 — назначает класс, а ни одного препарата класса не отмечено (мягкое предупреждение) ----\nconst CLASS_DRUGS = { 1: [8, 9], 2: [1, 7], 3: [10], 5: [2, 3, 4] };\nconst CLASS_NAMES = { 1: [\"гепантов\", \"гепанты\"], 2: [\"mAbs\", \"mAbs\"], 3: [\"БТА\", \"БТА\"], 5: [\"бета-блокаторов\", \"бета-блокаторы\"] };\n\nfunction classWarnings(q) {\n    let msgs = [];\n    for (let k in CLASS_DRUGS) {\n        if (!QS6.isChecked(Number(k))) continue;\n        if (CLASS_DRUGS[k].some(function (d) { return q.isChecked(d); })) continue;\n        msgs.push('Вы не отметили ни одного препарата из класса ' + CLASS_NAMES[k][0] + ' в этом вопросе. Ранее Вы '\n            + 'отмечали, что назначаете ' + CLASS_NAMES[k][1] + ' в Вашей практике для лечения пациентов с мигренью.');\n    }\n    if (msgs.length > 0) msgs.push('Пожалуйста, ознакомьтесь с вопросом ещё раз и проверьте свой ответ.');\n    return msgs.join('<br><br>');\n}\n\n// ---- Диспорт, вписанный в «Другое» (91/92) D2: D3AE00, D6AE00 ----\nconst DYSPORT_ALIASES = [\"диспорт\", \"dysport\", \"disport\", \"dispot\", \"dyspot\", \"dyspord\", \"desport\", \"dispord\", \"диспрот\", \"дизпорт\", \"деспорт\", \"дюспорт\", \"диспорд\", \"диспор\", \"диспотр\", \"дсипорт\", \"дисопрт\", \"диспорь\", \"лиспорт\", \"леспорт\", \"диспортс\", \"диспортан\", \"дипроспан\", \"диспортин\", \"lbcnjhn\", \"lbcgjn\", \"lbpgjhn\", \"ltcgjhn\", \"lcgjhn\", \"lbcgjhl\", \"lbcgjh\", \"lbcgjnh\", \"lcbgjhn\", \"lbcjghn\", \"lbcgjhm\", \"kbcgjhn\", \"ktcgjhn\", \"lbcgjhnc\", \"вныещке\", \"вшызщке\", \"вшызще\", \"внызще\", \"внызщкв\", \"вуызщкв\", \"вшызщкв\", \"дисп\", \"десп\", \"dysp\", \"disp\", \"дсп\", \"дт\", \"диспортик\", \"деспортик\"];\n\nfunction isDysportOther(code) {\n    if (code !== 91 && code !== 92) return false;\n    if (!QD2.isChecked(code)) return false;\n    return fuzzyFindByAliases(QD2[code].openValueTxt, { 1: DYSPORT_ALIASES }, [1]).length > 0;\n}",
+  "CycleTemplateSeparator": "xc",
+  "ScriptPreProcessing": "// Строки таблиц в случайном порядке: E1, E2, F2\nQ400.rows.randomize();\nQ410.rows.randomize();\nQ520.rows.randomize();\n// C6: монотерапия перемешивается внутри, комбинированная — парами 6-7, 8-9, 10-11\nQ260.rows.randomizeFromTo(1, 5);\nQ260.rows.randomizeGroups([[6, 7], [8, 9], [10, 11]]);\n\n// Циклы основной анкеты\nquestions.repeat(280, 280, 279);            // C8 по классам\nquestions.repeat(350, 353, 349);        // D6 (+ D6AE00–02) по препаратам\n\n// Дневники: внешний цикл, затем в каждом дневнике — циклы по препаратам (цикл в цикле, шпаргалка, раздел 8)\nquestions.repeat(5000, 5990, 600);\n\nfor (let d = 1; d <= 4; d++) {\n    let copy = function (base) { return base * 10 + d; };\n    questions.repeat(copy(5142), copy(5150), copy(5140));   // A: Q14б, Q15\n    questions.repeat(copy(5180), copy(5190), copy(5140));   // B: Q18, Q19\n    questions.repeat(copy(5220), copy(5220), copy(5210));   // C: Q22\n\n    // имена второго уровня: QDr14bxc<дневник>xc<препарат> (автоимена системы для цикла в цикле не годятся)\n    for (let A of questions[copy(5140)].getAll()) {\n        if (A.settings.disableRepeat) continue;\n        nestedTemplate(questions[copy(5142) * 100 + A.code], 'QDr14b', d, A.code);\n        nestedTemplate(questions[copy(5150) * 100 + A.code], 'QDr15', d, A.code);\n        nestedTemplate(questions[copy(5180) * 100 + A.code], 'QDr18', d, A.code);\n        nestedTemplate(questions[copy(5190) * 100 + A.code], 'QDr19', d, A.code);\n    }\n    for (let A of questions[copy(5210)].getAll()) {\n        if (A.settings.disableRepeat) continue;\n        nestedTemplate(questions[copy(5220) * 100 + A.code], 'QDr22', d, A.code);\n    }\n}\n\n// --------------------------------------------------------------------\n// Имена второго уровня (tools/ss_builder.py, NESTED_TEMPLATE_JS)\n\nfunction nestedTemplate(q, name, outer, inner) {\n    let t = name + 'xc' + outer + 'xc' + inner;\n    q.outputColumnTemplate = \"'\" + t + nestedSuffix(q.type);\n    q.outputColumnTemplateOVN = t + nestedSuffix(q.type, 'N');\n    q.outputColumnTemplateOVT = t + nestedSuffix(q.type, 'T');\n}\n\nfunction nestedSuffix(type, ov) {\n    let o = ov || '';\n    switch (type) {\n        case QuestionTypeIds.SingleChoice:\n        case QuestionTypeIds.Dropdown_SingleChoice:\n            return ov ? '_{1}' + ov : '';\n        case QuestionTypeIds.MultipleChoice:\n        case QuestionTypeIds.Dropdown_MultipleChoice:\n        case QuestionTypeIds.Ranking:\n        case QuestionTypeIds.ClickTest_Text:\n            return '_{1}' + o;\n        case QuestionTypeIds.Table_Text:\n        case QuestionTypeIds.Table_Numeric:\n        case QuestionTypeIds.Table_Rating:\n        case QuestionTypeIds.Table_Slider:\n            return 'xr{2}' + o;\n        case QuestionTypeIds.Table_SingleChoice:\n        case QuestionTypeIds.MaxDiff:\n            return ov ? 'xr{2}_{1}' + ov : 'xr{2}';\n        case QuestionTypeIds.Table_MultipleChoice:\n            return 'xr{2}_{1}' + o;\n    }\n    return '';\n}",
+  "ScriptPostProcessing": "if (interview.result == InterviewResult.Overquoting) {\n    return exit(\"К сожалению, мы уже набрали достаточное число участников. Будем рады Вашему участию в других наших исследованиях!\");\n}",
+  "Questions": [
+    {
+      "OrderIdx": 1,
+      "Number": 1,
+      "Text": "<p>СЛУЖЕБНЫЙ: Rid (номер респондента из базы контактов)</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "Rid",
+      "ScriptBeforeShow": "if (Q.isAnswered) return answered;\nlet rid = typeof contact !== 'undefined' && contact && contact.data ? Number(contact.data['Rid']) : NaN;\nif (rid > 0) {\n    Q.openValueNum = rid;\n    return answered;\n}\nif (isTesting() || isValidation()) return skip;\nreturn exit(\"Ссылка на опрос недействительна. Пожалуйста, воспользуйтесь ссылкой из приглашения.\");",
+      "AnswerNumberFrom": 1,
+      "AnswerNumberTo": 99999
+    },
+    {
+      "OrderIdx": 2,
+      "Number": 10,
+      "Text": "<p>Добрый день!</p><p>Данный опрос проводится компанией исследований фармацевтического рынка «Круглова, Макарова и Партнёры». Мы проводим опросы врачей и пациентов России по различным темам. В настоящее время мы изучаем аспекты лечения взрослых пациентов с мигренью. Ваши ответы и Ваши личные данные останутся сугубо конфиденциальными. Будут сообщены только обобщённые данные. Опрос будет длиться не более 40 минут. Для фармацевтической отрасли очень важно Ваше мнение, поэтому мы будем благодарны Вам, если Вы согласитесь ответить на наши вопросы.</p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QINTRO"
+    },
+    {
+      "OrderIdx": 3,
+      "Number": 100,
+      "Text": "<p>Укажите город Вашего постоянного проживания:</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS0",
+      "ScriptAfterAnswer": "if (Q.isChecked(98)) return screenOut();",
+      "ColumnCount": 3,
+      "AnswerList": "Город"
+    },
+    {
+      "OrderIdx": 4,
+      "Number": 110,
+      "Text": "<p>Укажите Вашу <b>основную</b> специальность.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS1",
+      "ScriptAfterAnswer": "if (Q.isChecked(3) || Q.isChecked(4) || Q.isChecked(5) || Q.isChecked(6) || Q.isChecked(98)) return screenOut();",
+      "AnswerList": "Специальность"
+    },
+    {
+      "OrderIdx": 5,
+      "Number": 120,
+      "Text": "<p>В каком ЛПУ Вы работаете:</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS2",
+      "AnswerList": "ЛПУ"
+    },
+    {
+      "OrderIdx": 6,
+      "Number": 130,
+      "Text": "<p>Сколько, в среднем, пациентов, независимо от диагноза, Вы наблюдаете в течение <b>стандартного рабочего месяца</b>?</p><p>Пожалуйста, укажите количество уникальных пациентов, а не визитов.</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS3",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000
+    },
+    {
+      "OrderIdx": 7,
+      "Number": 140,
+      "Text": "<p>Сколько, в среднем, пациентов с <b>мигренью</b> Вы наблюдаете в течение <b>стандартного рабочего месяца</b>?</p><p>Пожалуйста, укажите количество уникальных пациентов, а не визитов.</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS4",
+      "ScriptAfterAnswer": "if (Q.openValueInt > QS3.openValueInt)\n    return error('Число пациентов с мигренью не может быть больше общего числа пациентов (' + QS3.openValueInt + ').');\nif (Q.openValueInt < 4) return screenOut();",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000
+    },
+    {
+      "OrderIdx": 8,
+      "Number": 150,
+      "Text": "<p>Укажите продолжительность Вашего опыта лечения пациентов с мигренью.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS5",
+      "ScriptAfterAnswer": "if (Q.isChecked(1)) return screenOut();",
+      "AnswerList": "Опыт мигрень"
+    },
+    {
+      "OrderIdx": 9,
+      "Number": 160,
+      "Text": "<p>Отметьте, пожалуйста, виды профилактической терапии, которые Вы назначали пациентам с мигренью когда-либо.</p><p><i>Профилактическая терапия мигрени – это межприступное лечение, направленное на уменьшение частоты и тяжести приступов головной боли, снижение количества принимаемых лекарственных средств, обладающих обезболивающим действием, коррекция коморбидных нарушений, профилактика хронизации заболевания и улучшение качества жизни пациентов.</i></p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS6",
+      "Comment": "<i>* здесь и далее имеется в виду применение БТА в соответствии с утверждённой инструкцией по медицинскому применению лекарственного препарата, зарегистрированного на территории Российской Федерации</i>",
+      "ScriptAfterAnswer": "if (!(Q.isChecked(1) || Q.isChecked(2) || Q.isChecked(3))) return screenOut();",
+      "AnswerList": "Виды терапии"
+    },
+    {
+      "OrderIdx": 10,
+      "Number": 170,
+      "Text": "<p>Укажите продолжительность Вашего опыта назначения БТА у пациентов с мигренью?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS7",
+      "ScriptAfterAnswer": "if (Q.isChecked(1)) return screenOut();",
+      "Condition": "Q160 = 3",
+      "AnswerList": "Опыт БТА"
+    },
+    {
+      "OrderIdx": 11,
+      "Number": 180,
+      "Text": "<p><b><u>Согласие респондента на обработку персональных данных</u></b></p><p>Настоящим даю своё согласие на обработку моих персональных данных, в том числе указанных выше, свободно, без оговорок, по своей воле и в своих интересах на следующих условиях:</p><p>- настоящее согласие дано оператору: ООО «КМП» (ОГРН 1087746654060) с целью добавления моих персональных данных в базу данных оператора служащую инструментом коммуникации (в том числе направление мне информационных сообщений, совершение информационных звонков), осуществления коммуникации со мной (направление информационных сообщений, в том числе научного и образовательного характера, и осуществления информационных звонков), приглашения к участию в конференциях и исследованиях, оформления подписки на специализированные издания, а также мониторинга безопасности лекарственных препаратов;</p><p>- в перечень действий с персональными данными входит: сбор, запись, систематизация, накопление, хранение, уточнение (обновление, изменение), извлечение, использование, обезличивание, блокирование, удаление, уничтожение как с использованием средств автоматизации, так и без использования таких средств;</p><p>- разрешена передача моих персональных данных третьим лицам, а именно юридическим лицам/компаниям, являющимся представителями фармацевтического рынка (производители и дистрибьюторы лекарственных средств, производители и дистрибьюторы медицинских изделий, производители и дистрибьюторы косметической продукции, производители и дистрибьюторы БАД), юридическим лицам/компаниям, индивидуальным предпринимателям, физическим лицам, осуществляющим маркетинговые исследования в области медицины/фармакологии (опросы, интервью, фокус-группы, анкетирование, составление баз данных, предоставление права пользования программным обеспечением и т.д.), в том числе разрешена трансграничная передача персональных данных в страны, обеспечивающие адекватную защиту персональных данных;</p><p>- настоящее согласие действует со дня его подписания в течение 50 лет либо до дня отзыва настоящего согласия в письменной форме.</p><p>Правильность указанных мной сведений и согласие на внесение моих персональных данных в базу данных ООО «КМП» (ОГРН 1087746654060) для целей, названных выше, подтверждаю.</p><p>Настоящим подтверждаю, что лицами, которые проводили опрос не было совершено по отношению ко мне никаких действий / бездействия, которые могли бы нарушить нормы антикоррупционного законодательства РФ, в т.ч., но не ограничиваясь, нормы Федерального закона N0 273-ФЗ «О противодействии коррупции».</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QPD",
+      "AnswerList": "Согласен"
+    },
+    {
+      "OrderIdx": 12,
+      "Number": 185,
+      "Text": "<p><b><u>Заявление о согласии респондента на передачу информации о нежелательных явлениях / особых ситуациях / претензиях к лекарственным средствам</u></b></p><p>Пациенты могут по-разному реагировать на одни и те же препараты. Компании-производители осуществляют сбор и регистрацию нежелательных явлений, особых ситуаций, возникших у пациентов в результате применения лекарственных средств. Пожалуйста, имейте в виду, что если в ходе опроса Вами будет упомянуто о каком-либо нежелательном явлении, возможно, связанной с применением лекарственного препарата или какой-либо другой информации в отношении безопасности, то мы должны будем собрать такую информацию и передать её компании производителю лекарственного препарата. При этом персональные данные сообщившего лица могут быть переданы компании производителю только с его согласия.</p><p>Я подтверждаю, что не возражаю о передаче компании-производителю информации о нежелательных явлениях и другой информации по безопасности в отношении лекарственного препарата.</p><p>Согласны ли Вы принять участие в исследовании на этих основаниях?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QAE",
+      "ScriptAfterAnswer": "if (Q.isChecked(2)) return refuseOut();",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 13,
+      "Number": 190,
+      "Text": "<p>Согласны ли Вы, чтобы локальная служба по фармаконадзору связалась с Вами по поводу дополнительной информации по случаям нежелательных явлений, особых ситуаций, возникших у пациентов в результате применения лекарственных средств?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QAEC",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 14,
+      "Number": 192,
+      "Text": "<p>Укажите свой телефонный номер для связи со службой по фармаконадзору:</p>",
+      "QuestionType": "Phone",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QAEPHONE",
+      "Condition": "Q190 = 1"
+    },
+    {
+      "OrderIdx": 15,
+      "Number": 194,
+      "Text": "<p>Укажите свою электронную почту для связи со службой по фармаконадзору:</p>",
+      "QuestionType": "Email",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QAEMAIL",
+      "Condition": "Q190 = 1"
+    },
+    {
+      "OrderIdx": 16,
+      "Number": 200,
+      "Text": "<p><b>С – ТЕРАПИЯ МИГРЕНИ</b></p><p>Следующие вопросы посвящены <b>{S4n}</b> пациентам с мигренью, которых Вы наблюдаете в течение стандартного рабочего месяца.</p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QCINTRO",
+      "ScriptBeforeShow": "V['S4n'] = QS4.openValueInt;"
+    },
+    {
+      "OrderIdx": 17,
+      "Number": 210,
+      "Text": "<p>Распределите <b>{S4n}</b> пациентов с мигренью, которых Вы наблюдаете в течение <b>стандартного рабочего месяца</b> по перечисленным ниже группам.</p>",
+      "QuestionType": "Table_Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC1",
+      "Comment": "Количество пациентов с мигренью",
+      "ScriptBeforeShow": "V['S4n'] = QS4.openValueInt;\nQ.answersSumControlTarget = QS4.openValueInt;",
+      "ScriptAfterAnswer": "return requireSum(Q, QS4.openValueInt);",
+      "RowList": "Группы мигрени",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000,
+      "AnswersSumControlTarget": 1,
+      "AnswersSumControlMode": "Exactly"
+    },
+    {
+      "OrderIdx": 18,
+      "Number": 220,
+      "Text": "<p>Сколько пациентов из каждой группы получают <b>профилактическую терапию мигрени</b>?</p><p><i>Профилактическая терапия мигрени – это межприступное лечение, направленное на уменьшение частоты и тяжести приступов головной боли, снижение количества принимаемых лекарственных средств, обладающих обезболивающим действием, коррекция коморбидных нарушений, профилактика хронизации заболевания и улучшение качества жизни пациентов.</i></p>",
+      "QuestionType": "Table_Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC2",
+      "Comment": "Количество пациентов с мигренью, получающих профилактическую терапию",
+      "ScriptBeforeShow": "for (let c of [1, 2, 3]) V['C1x' + c] = numRow(QC1, c);\nshowRowsWhere(Q, function (code) { return numRow(QC1, code) > 0; });\nreturn Q.rows.hasVisible ? ok : skip;",
+      "ScriptAfterAnswer": "resetRowMarks(Q);\nfor (let code of Q.rows.getVisibleCodes()) {\n    if (numRow(Q, code) > numRow(QC1, code))\n        return rowError(Q, code, 'Число пациентов, получающих профилактическую терапию, не может быть больше числа '\n            + 'пациентов в группе (' + numRow(QC1, code) + ').');\n}\nreturn ok;",
+      "RowList": "Группы мигрени C2",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000
+    },
+    {
+      "OrderIdx": 19,
+      "Number": 230,
+      "Text": "<p>Какие факторы ограничивают Вас в назначении <b>профилактической терапии</b> пациентам с <b>высокочастотной эпизодической</b> мигренью?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC3",
+      "ScriptBeforeShow": "Q.hide(10);",
+      "AnswerList": "Ограничения"
+    },
+    {
+      "OrderIdx": 20,
+      "Number": 240,
+      "Text": "<p>Какие факторы ограничивают Вас в назначении <b>профилактической терапии</b> пациентам с <b>хронической</b> мигренью?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC4",
+      "ScriptBeforeShow": "Q.hide(11);",
+      "AnswerList": "Ограничения"
+    },
+    {
+      "OrderIdx": 21,
+      "Number": 250,
+      "Text": "<p>Каких результатов Вы ожидаете от профилактической терапии мигрени?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC5",
+      "AnswerList": "Ожидания"
+    },
+    {
+      "OrderIdx": 22,
+      "Number": 260,
+      "Text": "<p>Из <b>{S4n}</b> пациентов с мигренью, которых Вы наблюдаете в течение стандартного рабочего месяца, сколько в настоящее время получают каждую из следующих схем профилактической терапии?</p>",
+      "QuestionType": "Table_Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC6",
+      "Comment": "Количество пациентов с мигренью, получающих профилактическую терапию",
+      "ScriptBeforeShow": "V['S4n'] = QS4.openValueInt;\nQ.answersSumControlTarget = QS4.openValueInt;\nQ.rows.hideAll();\nif (QS6.isChecked(1)) Q.rows.show(1);\nif (QS6.isChecked(2)) Q.rows.show(2);\nif (QS6.isChecked(3)) Q.rows.show(3);\nif (QS6.isChecked(4)) Q.rows.show(4);\nif (QS6.isChecked(5)) Q.rows.show(5);\nif (QS6.isChecked(3) && (QS6.isChecked(1) || QS6.isChecked(2))) Q.rows.show(6);\nif (QS6.isChecked(3) && (QS6.isChecked(4) || QS6.isChecked(5))) Q.rows.show(7);\nif (QS6.isChecked(1) && QS6.isChecked(2)) Q.rows.show(8);\nif (QS6.isChecked(2) && (QS6.isChecked(4) || QS6.isChecked(5))) Q.rows.show(9);\nif (QS6.isChecked(1) && (QS6.isChecked(4) || QS6.isChecked(5))) Q.rows.show(10);\nif (QS6.isChecked(4) && QS6.isChecked(5)) Q.rows.show(11);\nQ.rows.show(98);\nQ.rows.show(901);\nfor (let c of [6, 7, 8, 9, 10, 11]) {\n    if (Q.rows[c].visible) Q.rows.show(902);\n}",
+      "ScriptAfterAnswer": "if (sumRows(Q) !== QS4.openValueInt) return requireSum(Q, QS4.openValueInt);\nreturn requireRowText(Q, 98);",
+      "RowList": "Схемы C6",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000,
+      "AnswersSumControlTarget": 1,
+      "AnswersSumControlMode": "Exactly"
+    },
+    {
+      "OrderIdx": 23,
+      "Number": 270,
+      "Text": "<p>Каким образом в Вашей практике организовано введение БТА <b>{BTAsum}</b> пациентам с мигренью, которые получают БТА в качестве профилактической терапии?</p>",
+      "QuestionType": "Table_Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC7",
+      "Comment": "Количество пациентов с мигренью, получающих терапию БТА",
+      "ScriptBeforeShow": "let bta = numRow(QC6, 3) + numRow(QC6, 6) + numRow(QC6, 7);\nif (bta === 0) return skip;\nV['BTAsum'] = bta;\nQ.answersSumControlTarget = bta;",
+      "ScriptAfterAnswer": "let bta = numRow(QC6, 3) + numRow(QC6, 6) + numRow(QC6, 7);\nif (sumRows(Q) !== bta) return requireSum(Q, bta);\nreturn requireRowText(Q, 98);",
+      "RowList": "Введение БТА",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000,
+      "AnswersSumControlTarget": 1,
+      "AnswersSumControlMode": "Exactly"
+    },
+    {
+      "OrderIdx": 24,
+      "Number": 279,
+      "Text": "<p>СЛУЖЕБНЫЙ: классы для цикла C8 (S6 и пациенты в C6)</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "SkipExport": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC8SRC",
+      "ScriptBeforeShow": "Q.reset();\nif (QS6.isChecked(1) && (numRow(QC6, 1) > 0 || numRow(QC6, 6) > 0 || numRow(QC6, 8) > 0 || numRow(QC6, 10) > 0)) Q[1].checked = true;\nif (QS6.isChecked(2) && (numRow(QC6, 2) > 0 || numRow(QC6, 6) > 0 || numRow(QC6, 8) > 0 || numRow(QC6, 9) > 0)) Q[2].checked = true;\nif (QS6.isChecked(3) && (numRow(QC6, 3) > 0 || numRow(QC6, 6) > 0 || numRow(QC6, 7) > 0)) Q[3].checked = true;\nif (QS6.isChecked(4) && (numRow(QC6, 4) > 0 || numRow(QC6, 7) > 0 || numRow(QC6, 9) > 0 || numRow(QC6, 10) > 0 || numRow(QC6, 11) > 0)) Q[4].checked = true;\nif (QS6.isChecked(5) && (numRow(QC6, 5) > 0 || numRow(QC6, 7) > 0 || numRow(QC6, 9) > 0 || numRow(QC6, 10) > 0 || numRow(QC6, 11) > 0)) Q[5].checked = true;\nreturn Q.isAnswered ? answered : skip;",
+      "AnswerList": "Классы"
+    },
+    {
+      "OrderIdx": 25,
+      "Number": 280,
+      "Text": "<p>Какие основные факторы побуждают Вас назначить пациенту с мигренью следующий класс профилактической терапии: <b>{answerText}</b>?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC8",
+      "AnswerList": "Факторы назначения"
+    },
+    {
+      "OrderIdx": 26,
+      "Number": 295,
+      "Text": "<p><b>D – ЗНАНИЕ И НАЗНАЧЕНИЕ ПРЕПАРАТОВ ДЛЯ ПРОФИЛАКТИКИ ПРИ МИГРЕНИ</b></p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDINTRO"
+    },
+    {
+      "OrderIdx": 27,
+      "Number": 300,
+      "Text": "<p>Какие препараты для <b>профилактической терапии</b> мигрени Вы <b>знаете или слышали</b> о них? (Вы можете указывать и препараты, которые Вам не приходилось назначать лично)</p>",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD1",
+      "TextLineCount": 4
+    },
+    {
+      "OrderIdx": 28,
+      "Number": 310,
+      "Text": "<p>Какие из указанных препаратов для <b>профилактической</b> терапии мигрени (зарегистрированных в РФ с показанием для применения в профилактической терапии мигрени) <b>Вы знаете или слышали о них</b>? (отметьте, пожалуйста, все препараты, которые Вы знаете, даже те, которые Вы упомянули в предыдущем вопросе)</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD2",
+      "ScriptAfterAnswer": "let w = classWarnings(Q);\nreturn softWarning(Q, w !== '', w);",
+      "AnswerList": "Препараты"
+    },
+    {
+      "OrderIdx": 29,
+      "Number": 320,
+      "Text": "<p>Какие из этих препаратов (с зарегистрированным в РФ показанием для применения в профилактической терапии мигрени) для <b>профилактической терапии</b> пациентов с мигренью Вы <b>когда-либо</b> использовали в своей практике? Возможно несколько ответов.</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD3",
+      "ScriptBeforeShow": "Q.showOnly(QD2.getCheckedCodes());",
+      "ScriptAfterAnswer": "let w = classWarnings(Q);\nreturn softWarning(Q, w !== '', w);",
+      "AnswerList": "Препараты D3"
+    },
+    {
+      "OrderIdx": 30,
+      "Number": 321,
+      "Text": "<p>СЛУЖЕБНЫЙ: в D3 отмечен Диспорт, вписанный в «Другое» D2</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD3DYS",
+      "ScriptBeforeShow": "Q.reset();\nfor (let c of [91, 92]) {\n    if (QD3.isChecked(c) && isDysportOther(c)) Q[1].checked = true;\n}\nreturn Q.isAnswered ? answered : skip;",
+      "AnswerList": "Диспорт"
+    },
+    {
+      "OrderIdx": 31,
+      "Number": 322,
+      "Text": "<p>Хотели бы Вы сообщить дополнительную информацию по указанным Вами случаям назначения препарата Диспорт для профилактической терапии мигрени в вопросе D3?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD3AE00",
+      "AnswerList": "Да/Нет AE",
+      "Condition": "Q321 = 1"
+    },
+    {
+      "OrderIdx": 32,
+      "Number": 323,
+      "Text": "<p>Укажите пол пациента, которому применялся Диспорт для профилактической терапии мигрени:</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD3AE01",
+      "AnswerList": "Пол AE",
+      "Condition": "Q322 = 1"
+    },
+    {
+      "OrderIdx": 33,
+      "Number": 324,
+      "Text": "<p>Укажите возраст пациента:</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD3AE02",
+      "ScriptAfterAnswer": "let msg = openNumRangeMsg(Q, 1, 0, 120, 'лет'); if (msg) return error(msg);",
+      "AnswerList": "Возраст AE",
+      "Condition": "Q322 = 1"
+    },
+    {
+      "OrderIdx": 34,
+      "Number": 330,
+      "Text": "<p>Какие из препаратов (с зарегистрированным в РФ показанием для применения в профилактической терапии мигрени) для <b>профилактической терапии</b> пациентов с мигренью Вы <b>регулярно</b> используете в своей практике? Возможно несколько ответов.</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD4",
+      "ScriptBeforeShow": "Q.showOnly(QD3.getCheckedCodes());",
+      "AnswerList": "Препараты D3"
+    },
+    {
+      "OrderIdx": 35,
+      "Number": 340,
+      "Text": "<p>Какой препарат (с зарегистрированным в РФ показанием для применения в профилактической терапии мигрени) для <b>профилактической терапии</b> пациентов с мигренью Вы используете <b>чаще всего</b>? Возможен один ответ.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD5",
+      "ScriptBeforeShow": "Q.showOnly(QD4.getCheckedCodes());\nreturn autoAnswerIfSingle(Q);",
+      "AnswerList": "Препараты D3"
+    },
+    {
+      "OrderIdx": 36,
+      "Number": 349,
+      "Text": "<p>СЛУЖЕБНЫЙ: препараты для цикла D6 (D3 и не D4)</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "SkipExport": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD6SRC",
+      "ScriptBeforeShow": "Q.reset();\nfor (let c of Q.answers.getCodes()) {\n    if (QD3.isChecked(c) && !QD4.isChecked(c)) Q[c].checked = true;\n}\nreturn Q.isAnswered ? answered : skip;",
+      "AnswerList": "Препараты D3"
+    },
+    {
+      "OrderIdx": 37,
+      "Number": 350,
+      "Text": "<p>Ранее Вы указали, что для <b>профилактической терапии</b> пациентов с мигренью Вы <b>когда-либо</b> использовали препарат <b>{D6prep}</b>, но не назначаете его <b>регулярно</b>. Отметьте основные причины нерегулярного назначения?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD6",
+      "ScriptBeforeShow": "V['D6prep'] = prepName(QD2, Q.sourceAnswerCode);",
+      "AnswerList": "Причины D6"
+    },
+    {
+      "OrderIdx": 38,
+      "Number": 351,
+      "Text": "<p>Хотели бы Вы сообщить дополнительную информацию по указанным Вами случаям, связанным с недостаточным эффектом / непродолжительным эффектом / нежелательными реакциями / в случае сообщения информации по безопасности препарата Диспорт в вопросе D6?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD6AE00",
+      "ScriptBeforeShow": "// только Диспорт из «Другое» D2 и в D6 этого препарата отмечены причины 1–3\nlet d6 = questions[350 * 100 + Q.sourceAnswerCode];\nif (!isDysportOther(Q.sourceAnswerCode)) return skip;\nif (!(d6.isChecked(1) || d6.isChecked(2) || d6.isChecked(3))) return skip;",
+      "AnswerList": "Да/Нет AE"
+    },
+    {
+      "OrderIdx": 39,
+      "Number": 352,
+      "Text": "<p>Укажите пол пациента, у которого наблюдалось данное нежелательное явление и/или особая ситуация:</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD6AE01",
+      "ScriptBeforeShow": "if (!questions[351 * 100 + Q.sourceAnswerCode].isChecked(1)) return skip;",
+      "AnswerList": "Пол AE"
+    },
+    {
+      "OrderIdx": 40,
+      "Number": 353,
+      "Text": "<p>Укажите возраст пациента:</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD6AE02",
+      "ScriptBeforeShow": "if (!questions[351 * 100 + Q.sourceAnswerCode].isChecked(1)) return skip;",
+      "ScriptAfterAnswer": "let msg = openNumRangeMsg(Q, 1, 0, 120, 'лет'); if (msg) return error(msg);",
+      "AnswerList": "Возраст AE"
+    },
+    {
+      "OrderIdx": 41,
+      "Number": 360,
+      "Text": "<p>По каким причинам пациенты с мигренью прекращают применять назначенный вами препарат профилактической терапии?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD7",
+      "Comment": "Выберите не более трёх вариантов",
+      "MaxAnswerCount": 3,
+      "AnswerList": "Причины прекращения D7"
+    },
+    {
+      "OrderIdx": 42,
+      "Number": 395,
+      "Text": "<p><b>E – ИМИДЖ ПРЕПАРАТОВ ДЛЯ ЛЕЧЕНИЯ МИГРЕНИ</b></p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QEINTRO"
+    },
+    {
+      "OrderIdx": 43,
+      "Number": 400,
+      "Text": "<p>При выборе препаратов для <b>профилактической терапии</b> пациентов с мигренью Вы учитываете ряд характеристик и факторов. Оцените важность этих характеристик по шкале от 1 до 7, где \"1\" – \"Абсолютно не важно\" и \"7\" – \"Крайне важно\". Вы можете также использовать промежуточные оценки – 2, 3, 4, 5 и 6.</p>",
+      "QuestionType": "Table_SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QE1",
+      "RowList": "Характеристики",
+      "AnswerList": "Важность 1-7"
+    },
+    {
+      "OrderIdx": 44,
+      "Number": 410,
+      "Text": "<p>Теперь Вы видите список характеристик препаратов для <b>профилактической терапии</b> пациентов с мигренью. Укажите один или несколько препаратов, которым МАКСИМАЛЬНО соответствует каждая из характеристик. Вы также можете выбрать вариант «Ни один из перечисленных», если считаете, что данная характеристика не соответствует ни одному из перечисленных препаратов.</p>",
+      "QuestionType": "Table_MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QE2",
+      "ScriptBeforeShow": "// только препараты из таблицы, которые врач знает (D2), + «Ни один»\nQ.columns.hideAll();\nfor (let c of [1, 7, 8, 9, 10, 91, 92]) {\n    if (QD2.isChecked(c)) Q.columns.show(c);\n}\nif (!Q.columns.hasVisible) return skip;\nQ.columns.show(97);",
+      "ScriptAfterAnswer": "resetRowMarks(Q);\nfor (let row of Q.rows.getVisible()) {\n    let codes = row.getCheckedCodes();\n    if (codes.indexOf(97) > -1 && codes.length > 1)\n        return rowError(Q, row.code, '«Ни один из перечисленных» нельзя отмечать вместе с препаратами.');\n}\nreturn ok;",
+      "RowList": "Характеристики",
+      "AnswerList": "Препараты E2"
+    },
+    {
+      "OrderIdx": 45,
+      "Number": 500,
+      "Text": "<p><b>F – ОЦЕНКА НОВОГО ПРЕПАРАТА</b></p><p>В данном разделе мы покажем Вам профиль нового Препарата X для профилактической терапии мигрени. Мы хотели бы узнать Ваше мнение о нём. Пожалуйста, ознакомьтесь с профилем препарата в течение нескольких минут. Наше последующее обсуждение будет посвящено ему.</p><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {
+        "ShowAutoAnswerProgress": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QFINTRO",
+      "MinTimeForAnswerSec": 30
+    },
+    {
+      "OrderIdx": 46,
+      "Number": 510,
+      "Text": "<p>Насколько привлекательным в целом выглядит для Вас <b>Препарат X</b> для <b>профилактической терапии</b> пациентов мигренью? Оцените привлекательность по шкале от 1 до 5, где 1 – «Совсем не привлекателен» и 5 – «Чрезвычайно привлекателен». Вы можете также использовать промежуточные оценки – 2, 3 и 4.</p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF1",
+      "AnswerList": "Привлекательность"
+    },
+    {
+      "OrderIdx": 47,
+      "Number": 520,
+      "Text": "<p>Оцените, насколько важными для Вас являются следующие характеристики <b>Препарата X</b> при принятии решения о его назначении пациентам с хронической мигренью в качестве <b>профилактической терапии</b>? Оцените важность по шкале от 1 до 5, где 1 – «Совсем не важно» и 5 – «Очень важно»</p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "Table_SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF2",
+      "RowList": "Характеристики X",
+      "AnswerList": "Важность 1-5"
+    },
+    {
+      "OrderIdx": 48,
+      "Number": 530,
+      "Text": "<p>В чём Вы видите ключевые преимущества <b>Препарата X</b> перед теми, которые Вы используете сейчас для <b>профилактики мигрени</b>? (Выберите 3 варианта)</p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF3",
+      "ScriptAfterAnswer": "if (!Q.isChecked(97) && Q.getCheckedCodes().length !== 3) return error('Пожалуйста, выберите 3 варианта.');",
+      "MaxAnswerCount": 3,
+      "AnswerList": "Преимущества X"
+    },
+    {
+      "OrderIdx": 49,
+      "Number": 540,
+      "Text": "<p>Насколько вероятно, что Вы начнёте назначать <b>Препарат X</b> для <b>профилактической терапии</b> мигрени в течение первых 6 месяцев после его выхода на рынок (при условии его доступности в Вашей клинике/аптеках)? Оцените вероятность по шкале от 1 до 5, где 1 – «Определённо не буду назначать» и 5 – «Определённо буду назначать». Вы можете также использовать промежуточные оценки – 2, 3 и 4.</p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF4",
+      "AnswerList": "Вероятность назначения"
+    },
+    {
+      "OrderIdx": 50,
+      "Number": 550,
+      "Text": "<p>По Вашему мнению, каким пациентам в первую очередь подходит <b>Препарат X</b> для <b>профилактической терапии</b> мигрени?</p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF5",
+      "AnswerList": "Пациенты X"
+    },
+    {
+      "OrderIdx": 51,
+      "Number": 560,
+      "Text": "<p>Что может помешать Вам начать использовать в Вашей практике <b>Препарат X</b> для <b>профилактической терапии</b> мигрени в первую очередь? (Выберите 3 варианта)</p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6",
+      "MinAnswerCount": 3,
+      "MaxAnswerCount": 3,
+      "AnswerList": "Барьеры X"
+    },
+    {
+      "OrderIdx": 52,
+      "Number": 571,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>. Не забудьте указать возраст пациента, основные симптомы, длительность заболевания, наличие сопутствующих заболеваний, а также финансовые возможности пациента.</p><p><b>Пол:</b></p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x1",
+      "AnswerList": "Пол"
+    },
+    {
+      "OrderIdx": 53,
+      "Number": 572,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>.</p><p><b>Возраст:</b></p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x2",
+      "AnswerList": "Возраст X"
+    },
+    {
+      "OrderIdx": 54,
+      "Number": 574,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>.</p><p><b>Занятость:</b></p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x4",
+      "AnswerList": "Занятость"
+    },
+    {
+      "OrderIdx": 55,
+      "Number": 575,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>.</p><p><b>Степень тяжести:</b></p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x5",
+      "AnswerList": "Степень тяжести"
+    },
+    {
+      "OrderIdx": 56,
+      "Number": 576,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>.</p><p><b>Длительность заболевания:</b><br>Если заболевание длится меньше года, впишите количество месяцев, если год и более, впишите количество лет.</p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x6",
+      "ScriptAfterAnswer": "let msg = openNumRangeMsg(Q, 1, 0, 12, 'месяцев') || openNumRangeMsg(Q, 2, 1, 99, 'лет');\nif (msg) return error(msg);",
+      "AnswerList": "Месяцев/лет"
+    },
+    {
+      "OrderIdx": 57,
+      "Number": 577,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>.</p><p><b>Сопутствующие заболевания:</b></p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x7",
+      "AnswerList": "Сопутствующие"
+    },
+    {
+      "OrderIdx": 58,
+      "Number": 578,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>.</p><p><b>Лекарственная нагрузка:</b></p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x8",
+      "AnswerList": "Лекарственная нагрузка"
+    },
+    {
+      "OrderIdx": 59,
+      "Number": 579,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>.</p><p><b>Финансовые возможности пациента:</b></p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x9",
+      "AnswerList": "Финансы"
+    },
+    {
+      "OrderIdx": 60,
+      "Number": 580,
+      "Text": "<p>Опишите пациента с мигренью, которого Вы считаете наиболее подходящим для назначения <b>Препарата X</b> в качестве <b>профилактической терапии</b>.</p><p><b>Другое:</b> Если хотите, опишите пациента подробнее.</p><details><summary style=\"cursor:pointer; color:#1a5fb4; text-decoration:underline;\">Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь</summary><div style=\"margin-top:8px;\"><div style=\"padding:10px; border:1px solid #ccc; border-radius:6px;\"><b>Препарат X</b><br>[ЗАГЛУШКА: здесь будет профиль Препарата X — описание пока не получено]</div></div></details>",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {
+        "CanSkip": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QF6x98",
+      "TextLineCount": 4
+    },
+    {
+      "OrderIdx": 61,
+      "Number": 590,
+      "Text": "<p>Уважаемый доктор, сейчас Вам предстоит заполнить пациентские дневники на 4 последних пациентов с мигренью, которых вы наблюдаете лично.</p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDRINTRO"
+    },
+    {
+      "OrderIdx": 62,
+      "Number": 600,
+      "Text": "<p>СЛУЖЕБНЫЙ: номера дневников (цикл)</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "SkipExport": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDrSRC",
+      "ScriptBeforeShow": "Q.reset();\nfor (let c of Q.answers.getCodes()) Q[c].checked = true;\nreturn answered;",
+      "AnswerList": "Дневники"
+    },
+    {
+      "OrderIdx": 63,
+      "Number": 5000,
+      "Text": "Сейчас заполните дневник номер: <b>{answerText}</b> на пациента с <b>мигренью</b><br><br><b><font color=\"#ff0000\">Пациент НЕ должен быть участником клинических испытаний</font></b>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDrIN"
+    },
+    {
+      "OrderIdx": 64,
+      "Number": 5010,
+      "Text": "<p>Возраст пациента (полных лет):</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr1",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "AnswerNumberFrom": 18,
+      "AnswerNumberTo": 100,
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 65,
+      "Number": 5020,
+      "Text": "<p>Пол пациента:</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr2",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "AnswerList": "Пол",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 66,
+      "Number": 5040,
+      "Text": "<p>В какой медицинской организации наблюдается пациент?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr4",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "AnswerList": "Медорганизация",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 67,
+      "Number": 5050,
+      "Text": "<p>Статус обращения пациента:</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr5",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "AnswerList": "Статус обращения",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 68,
+      "Number": 5060,
+      "Text": "<p>Какая форма мигрени установлена у пациента в настоящее время?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr6",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "AnswerList": "Форма мигрени",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 69,
+      "Number": 5061,
+      "Text": "<p>Сколько времени назад у пациента был <b>впервые установлен диагноз</b>?</p><p>Можно указать и годы, и месяцы.</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr6a",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 1, 0, 12, 'месяцев') || openNumRangeMsg(Q, 2, 1, age, 'лет');\nif (msg) return error(msg);",
+      "AnswerList": "Мес/лет/нет данных",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 70,
+      "Number": 5062,
+      "Text": "<p>СЛУЖЕБНЫЙ: Q6а в месяцах</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr6aM",
+      "ScriptBeforeShow": "let src = dq(Q, 'QDr6a');\nif (!src.isAnswered || src.isChecked(99)) return skip;\nlet m = 0;\nif (src.isChecked(1)) m += src[1].openValueNum;\nif (src.isChecked(2)) m += 12 * src[2].openValueNum;\nQ.openValueNum = m;\nreturn answered;",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1500
+    },
+    {
+      "OrderIdx": 71,
+      "Number": 5063,
+      "Text": "<p>Сколько времени прошло <b>от первых симптомов мигрени до установления диагноза</b>?</p><p>Если прошло меньше года, впишите количество месяцев, если год и более, впишите количество лет.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr6b",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 12, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
+      "AnswerList": "Лет/мес/нет данных",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 72,
+      "Number": 5064,
+      "Text": "<p>СЛУЖЕБНЫЙ: Q6б в месяцах</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr6bM",
+      "ScriptBeforeShow": "let src = dq(Q, 'QDr6b');\nif (src.isChecked(1)) Q.openValueNum = 12 * src[1].openValueNum;\nelse if (src.isChecked(2)) Q.openValueNum = src[2].openValueNum;\nelse return skip;\nreturn answered;",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1500
+    },
+    {
+      "OrderIdx": 73,
+      "Number": 5080,
+      "Text": "<p>Какая форма мигрени была установлена <b>при первичной диагностике</b>?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr8",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "AnswerList": "Форма мигрени",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 74,
+      "Number": 5081,
+      "Text": "<p>СЛУЖЕБНЫЙ: динамика формы мигрени (Q8 → Q6)</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr8DYN",
+      "ScriptBeforeShow": "const DYN = { '11': 1, '22': 2, '33': 3, '12': 4, '13': 5, '23': 6, '21': 7, '32': 8, '31': 9 };\nlet code = DYN['' + dq(Q, 'QDr8').getCheckedCode() + dq(Q, 'QDr6').getCheckedCode()];\nif (code === undefined) return skip;\nQ.reset();\nQ[code].checked = true;\nreturn answered;",
+      "AnswerList": "Динамика мигрени"
+    },
+    {
+      "OrderIdx": 75,
+      "Number": 5082,
+      "Text": "<p>СЛУЖЕБНЫЙ: динамика формы мигрени, группа</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr8GRP",
+      "ScriptBeforeShow": "let dyn = dq(Q, 'QDr8DYN').getCheckedCode(true);\nif (dyn === undefined) return skip;\nQ.reset();\nQ[dyn <= 3 ? 1 : (dyn <= 6 ? 2 : 3)].checked = true;\nreturn answered;",
+      "AnswerList": "Динамика группа"
+    },
+    {
+      "OrderIdx": 76,
+      "Number": 5090,
+      "Text": "<p>Как пациент впервые попал к Вам на приём по поводу мигрени?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr9",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "AnswerList": "Как попал",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 77,
+      "Number": 5100,
+      "Text": "<p>Кто впервые установил пациенту диагноз мигрени?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr10",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "AnswerList": "Кто установил",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 78,
+      "Number": 5110,
+      "Text": "<p>Сколько времени прошло от начала лечения приступов мигрени до первого назначения профилактической лекарственной терапии?</p><p>Под профилактической терапией мигрени здесь и далее будем понимать межприступное лечение, направленное на уменьшение частоты и тяжести приступов головной боли, снижение количества принимаемых лекарственных средств, обладающих обезболивающим действием, коррекция коморбидных нарушений, профилактика хронизации заболевания и улучшение качества жизни пациентов.</p><p>Если прошло меньше года, впишите количество месяцев, если год и более, впишите количество лет.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr11",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 12, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
+      "AnswerList": "Q11 время",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 79,
+      "Number": 5120,
+      "Text": "<p>Как давно пациенту впервые назначена профилактическая лекарственная терапия мигрени?</p><p>Если прошло меньше года, впишите количество месяцев, если год и более, впишите количество лет.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr12",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "if (dq(Q, 'QDr11').isChecked(97)) return skip;",
+      "ScriptAfterAnswer": "let age = dq(Q, 'QDr1').openValueInt;\nlet msg = openNumRangeMsg(Q, 2, 0, 12, 'месяцев') || openNumRangeMsg(Q, 1, 1, age, 'лет');\nif (msg) return error(msg);",
+      "AnswerList": "Q12 время",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 80,
+      "Number": 5130,
+      "Text": "<p>Сколько последовательных схем лечения приступов мигрени пациент получил до первого назначения профилактической терапии?</p><p>Первую схему и каждую последующую смену схемы учитывайте отдельно.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr13",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "if (dq(Q, 'QDr11').isChecked(97)) return skip;\nif (dq(Q, 'QDr12').isChecked(97)) return skip;",
+      "ScriptAfterAnswer": "let msg = openNumRangeMsg(Q, 1, 1, 99, 'схем'); if (msg) return error(msg);",
+      "AnswerList": "Q13 схемы",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 81,
+      "Number": 5135,
+      "Text": "<p><b>ТЕКУЩАЯ ПРОФИЛАКТИЧЕСКАЯ ТЕРАПИЯ МИГРЕНИ*</b> (УКАЗЫВАЙТЕ ФАКТИЧЕСКОЕ ЛЕЧЕНИЕ; ВОПРОСЫ НЕ ЯВЛЯЮТСЯ РЕКОМЕНДАЦИЕЙ ПО НАЗНАЧЕНИЮ)</p><p>*ЗДЕСЬ И ДАЛЕЕ РЕЧЬ ИДЕТ О ПРИМЕНЕНИИ ПРЕПАРАТА СОГЛАСНО УТВЕРЖДЕННОЙ ИНСТРУКЦИИ ПО МЕДИЦИНСКОМУ ПРИМЕНЕНИЮ ЛЕКАРСТВЕННОГО ПРЕПАРАТА, ЗАРЕГИСТРИРОВАННОГО НА ТЕРРИТОРИИ РФ</p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDrTC",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "if (dq(Q, 'QDr11').isChecked(97)) return skip;",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 82,
+      "Number": 5140,
+      "Text": "<p>Какие препараты пациент получает / впервые начинает получать для профилактики мигрени на текущем визите?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr14",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "if (dq(Q, 'QDr11').isChecked(97)) return skip;",
+      "AnswerList": "Препараты",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 83,
+      "Number": 5141,
+      "Text": "<p>СЛУЖЕБНЫЙ: текущая схема профилактической терапии (по классам препаратов Q14)</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr14a",
+      "ScriptBeforeShow": "// классы отмеченных препаратов (Другое 91/92 класса не имеет); один класс — монотерапия, иначе все сочетания\nconst DRUG_CLASS = { 1: 2, 2: 5, 3: 5, 4: 5, 5: 4, 6: 4, 7: 2, 8: 1, 9: 1, 10: 3, 11: 4, 12: 4 };\nlet q14 = dq(Q, 'QDr14');\nlet classes = [];\nfor (let c of q14.getCheckedCodes()) {\n    let k = DRUG_CLASS[c];\n    if (k !== undefined && classes.indexOf(k) === -1) classes.push(k);\n}\nif (classes.length === 0) return skip;\nlet has = function (k) { return classes.indexOf(k) > -1; };\nQ.reset();\nif (classes.length === 1) Q[classes[0]].checked = true;\nif (has(3) && (has(1) || has(2))) Q[6].checked = true;\nif (has(3) && (has(4) || has(5))) Q[7].checked = true;\nif (has(1) && has(2)) Q[8].checked = true;\nif (has(2) && (has(4) || has(5))) Q[9].checked = true;\nif (has(1) && (has(4) || has(5))) Q[10].checked = true;\nif (has(4) && has(5)) Q[11].checked = true;\nreturn answered;",
+      "AnswerList": "Схемы Q14а"
+    },
+    {
+      "OrderIdx": 84,
+      "Number": 5142,
+      "Text": "<p>Как долго пациент получает текущую схему профилактической терапии мигрени препаратом <b>{Prep}</b>?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr14b",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "V['Prep'] = prepName(dq(Q, 'QDr14'), Q.sourceAnswerCode);\nif (dq(Q, 'QDr12').isChecked(97)) return skip;",
+      "AnswerList": "Q14б длительность",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 85,
+      "Number": 5150,
+      "Text": "<p>Как оплачивается текущая профилактическая терапия мигрени у пациента препаратом <b>{Prep}</b>?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr15",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "V['Prep'] = prepName(dq(Q, 'QDr14'), Q.sourceAnswerCode);",
+      "AnswerList": "Оплата",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 86,
+      "Number": 5160,
+      "Text": "<p>Почему Вы выбрали текущую схему профилактической терапии для этого пациента с мигренью?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr16",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "if (dq(Q, 'QDr11').isChecked(97)) return skip;",
+      "AnswerList": "Почему схема",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 87,
+      "Number": 5170,
+      "Text": "<p>Укажите режим дозирования каждого текущего профилактического препарата: <b>доза 1-й процедуры / приёма за 1 раз</b>. Для БТА – дозу единиц препарата за 1 процедуру. Под 1 процедурой подразумевается введение препарата в рамках одного визита, а не курса.</p>",
+      "QuestionType": "Table_Numeric",
+      "ExportedQuestionFlags": {
+        "AllowFractionalNumbers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr17DOSE",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "let q14 = dq(Q, 'QDr14');\nshowRowsWhere(Q, function (code) { return q14.isChecked(code); });\nfor (let c of [91, 92]) {\n    if (q14.isChecked(c)) Q.rows[c].text = q14[c].openValueTxt;\n}\nreturn Q.rows.hasVisible ? ok : skip;",
+      "RowList": "Препараты Q17",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 9999,
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 88,
+      "Number": 5171,
+      "Text": "<p>Укажите режим дозирования каждого текущего профилактического препарата: <b>количество процедур / приёмов в месяц</b>. Для БТА – дозу единиц препарата за 1 процедуру. Под 1 процедурой подразумевается введение препарата в рамках одного визита, а не курса.</p>",
+      "QuestionType": "Table_Numeric",
+      "ExportedQuestionFlags": {
+        "AllowFractionalNumbers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr17FREQ",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "let q14 = dq(Q, 'QDr14');\nshowRowsWhere(Q, function (code) { return q14.isChecked(code); });\nfor (let c of [91, 92]) {\n    if (q14.isChecked(c)) Q.rows[c].text = q14[c].openValueTxt;\n}\nreturn Q.rows.hasVisible ? ok : skip;",
+      "RowList": "Препараты Q17",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 99,
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 89,
+      "Number": 5180,
+      "Text": "<p>Планируется ли продолжать текущую профилактическую терапию мигрени препаратом <b>{Prep}</b>?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr18",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "V['Prep'] = prepName(dq(Q, 'QDr14'), Q.sourceAnswerCode);",
+      "AnswerList": "Продолжать",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 90,
+      "Number": 5190,
+      "Text": "<p>По каким причинам планируется прекратить текущую терапию мигрени препаратом <b>{Prep}</b>?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr19",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "V['Prep'] = prepName(dq(Q, 'QDr14'), Q.sourceAnswerCode);\nif (!dqi(Q, 'QDr18').isChecked(2)) return skip;",
+      "AnswerList": "Причины отмены",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 91,
+      "Number": 5195,
+      "Text": "<p><b>ПРЕДЫДУЩАЯ ПРОФИЛАКТИЧЕСКАЯ ТЕРАПИЯ МИГРЕНИ</b> (УКАЗЫВАЙТЕ ФАКТИЧЕСКОЕ ЛЕЧЕНИЕ; ВОПРОСЫ НЕ ЯВЛЯЮТСЯ РЕКОМЕНДАЦИЕЙ ПО НАЗНАЧЕНИЮ)</p><p>*ЗДЕСЬ И ДАЛЕЕ РЕЧЬ ИДЕТ О ПРИМЕНЕНИИ ПРЕПАРАТА СОГЛАСНО УТВЕРЖДЁННОЙ ИНСТРУКЦИИ ПО МЕДИЦИНСКОМУ ПРИМЕНЕНИЮ ЛЕКАРСТВЕННОГО ПРЕПАРАТА, ЗАРЕГИСТРИРОВАННОГО НА ТЕРРИТОРИИ РФ</p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDrTP",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "if (dq(Q, 'QDr11').isChecked(97)) return skip;\nif (dq(Q, 'QDr12').isChecked(97)) return skip;",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 92,
+      "Number": 5200,
+      "Text": "<p>Получал ли пациент другую профилактическую терапию мигрени, отличную от текущей (<b>{CurPrep}</b>)?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr20",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "if (dq(Q, 'QDr11').isChecked(97)) return skip;\nif (dq(Q, 'QDr12').isChecked(97)) return skip;\nV['CurPrep'] = checkedText(dq(Q, 'QDr14'));",
+      "AnswerList": "Q20 другая терапия",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 93,
+      "Number": 5210,
+      "Text": "<p>Какую терапию для профилактики мигрени пациент получал до перехода на текущую терапию (<b>{CurPrep}</b>)?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr21",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "if (!dq(Q, 'QDr20').isChecked(2)) return skip;\nV['CurPrep'] = checkedText(dq(Q, 'QDr14'));\n// препараты, не отмеченные в Q14\nlet q14 = dq(Q, 'QDr14');\nfor (let c of Q.answers.getCodes()) {\n    if (q14.isChecked(c)) Q.hide(c);\n}",
+      "AnswerList": "Препараты Q21",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 94,
+      "Number": 5220,
+      "Text": "<p>Почему прекращён приём препарата <b>{Prep}</b>?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDr22",
+      "Comment": "Дневник № {answerText} на пациента с мигренью",
+      "ScriptBeforeShow": "V['Prep'] = prepName(dq(Q, 'QDr21'), Q.sourceAnswerCode);",
+      "AnswerList": "Причины отмены",
+      "CommentPlacement": "AboveQuestion"
+    },
+    {
+      "OrderIdx": 95,
+      "Number": 5990,
+      "Text": "Дневник номер: <b>{answerText}</b> на пациента с <b>мигренью</b> заполнен!",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDrEND",
+      "ScriptAfterAnswer": "if (Q.sourceAnswerCode === 4) return exitWithResult(InterviewResult.Completed, \"Благодарим Вас за участие в опросе!\");"
+    }
+  ],
+  "AnswerLists": [
+    {
+      "Name": "Город",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Москва",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Санкт-Петербург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Ленинградская область",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Екатеринбург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Новосибирск",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Казань",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Красноярск",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Самара",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Уфа",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Ростов-на-Дону",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Краснодар",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Воронеж",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 13,
+          "Text": "Хабаровск",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 14,
+          "Text": "Ярославль",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 15,
+          "Code": 15,
+          "Text": "Московская область (впишите город)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 16,
+          "Code": 98,
+          "Text": "Другой город",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Специальность",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Невролог",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Цефалголог (невролог узкого профиля, специализирующийся на диагностике, лечении и профилактике головной и лицевой боли)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Логопед",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Нейрохирург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Терапевт",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Педиатр",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 98,
+          "Text": "Другое",
+          "ExportedFlags": {
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "ЛПУ",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Государственное амбулаторное ЛПУ – поликлиника",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Государственное стационарное ЛПУ – дневной стационар или круглосуточный стационар",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Коммерческое амбулаторное ЛПУ – частная клиника",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Опыт мигрень",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Менее 2-х лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2–10 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "11–18 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "19–26 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "27 лет и более",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Виды терапии",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Гепанты – пероральные антагонисты рецептора CGRP",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Инъекционные моноклональные антитела к CGRP / его рецептору (mAbs)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Препараты ботулинического токсина типа А (далее БТА)*",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Антидепрессанты",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Бета-блокаторы",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 99,
+          "Text": "Ничего из перечисленного",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Опыт БТА",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Менее 1 года",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "1-2 года",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3-5 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Более 5 лет",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Согласен",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Согласен",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Да/Нет",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Да",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нет",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Группы мигрени",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "<u>≤7 дней</u> с головной болью в месяц («<b>Низкочастотная эпизодическая мигрень</b>»)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "<u>8-14 дней</u> с головной болью в месяц («<b>Высокочастотная эпизодическая мигрень</b>»)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "<u>≥15 дней</u> с головной болью в месяц («<b>Хроническая мигрень</b>»)",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Группы мигрени C2",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "≤7 дней с головной болью в месяц («<b>Низкочастотная эпизодическая мигрень</b>») – {C1x1} пациентов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "8-14 дней с головной болью в месяц («<b>Высокочастотная эпизодическая мигрень</b>») – {C1x2} пациентов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "≥15 дней с головной болью в месяц («<b>Хроническая мигрень</b>») – {C1x3} пациентов",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Ограничения",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Высокая стоимость для пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "У меня недостаточно знаний о методах профилактической терапии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Риски возникновения нежелательных явлений",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Нежелание пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Недостаточно данных о безопасности препарата",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Неудобный способ приёма для пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Неуверенность в эффекте",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Неудобная частота приёма",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Наличие противопоказаний к препарату",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Не подходит для профилактики пациентам с эпизодической мигренью",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Не подходит для профилактики пациентам с хронической мигренью",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Ожидания",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Контроль / облегчение симптомов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Сокращение числа дней мигрени в месяц (MDD)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Снижение частоты, интенсивности и тяжести приступов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Улучшение <b>повседневного функционирования</b> пациентов: уменьшение психических и когнитивных осложнений",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Быстрое начало действия / наступление ответа на лечение у пациентов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Продолжительность ответа на лечение",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Повышения качества жизни пациентов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Схемы C6",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 901,
+          "Text": "<b>Монотерапия</b>",
+          "ExportedFlags": {
+            "GroupHeader": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 1,
+          "Text": "Гепанты – пероральные антагонисты рецептора CGRP",
+          "ExportedFlags": {},
+          "GroupCode": 901
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 2,
+          "Text": "Инъекционные моноклональные антитела к CGRP / его рецептору (mAbs)",
+          "ExportedFlags": {},
+          "GroupCode": 901
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 3,
+          "Text": "Препараты БТА",
+          "ExportedFlags": {},
+          "GroupCode": 901
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 4,
+          "Text": "Антидепрессанты",
+          "ExportedFlags": {},
+          "GroupCode": 901
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 5,
+          "Text": "Бета-блокаторы",
+          "ExportedFlags": {},
+          "GroupCode": 901
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 902,
+          "Text": "<b>Комбинированная терапия</b>",
+          "ExportedFlags": {
+            "GroupHeader": true
+          }
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 6,
+          "Text": "БТА + Гепанты / mAbs",
+          "ExportedFlags": {},
+          "GroupCode": 902
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 7,
+          "Text": "БТА + Бета-блокаторы/Антидепрессанты",
+          "ExportedFlags": {},
+          "GroupCode": 902
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 8,
+          "Text": "mAbs + Гепанты",
+          "ExportedFlags": {},
+          "GroupCode": 902
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 9,
+          "Text": "mAbs + Бета-блокаторы/Антидепрессанты",
+          "ExportedFlags": {},
+          "GroupCode": 902
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 10,
+          "Text": "Гепанты + Бета-блокаторы/Антидепрессанты",
+          "ExportedFlags": {},
+          "GroupCode": 902
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 11,
+          "Text": "Бета-блокаторы + Антидепрессанты",
+          "ExportedFlags": {},
+          "GroupCode": 902
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "AllowEmptyOpenValue": true,
+            "DisableReordering": true,
+            "CustomRowValidation": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Введение БТА",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Я самостоятельно делаю инъекции препаратом БТА на приёме",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Я перенаправляю пациентов к другому специалисту внутри моего ЛПУ для введения инъекции препаратом БТА",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Я перенаправляю пациента в другую клинику для введения инъекции препаратом БТА",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "AllowEmptyOpenValue": true,
+            "DisableReordering": true,
+            "CustomRowValidation": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Классы",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Гепанты",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "mAbs",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Препараты БТА",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Антидепрессанты",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Бета-блокаторы",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Факторы назначения",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Эффективность (снижение количества приступов и т.д.) доказана клиническими испытаниями",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Безопасность доказана клиническими испытаниями",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Хорошая переносимость / низкая выраженность / частота побочных эффектов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Лекарственная форма / способ введения (пероральная / инъекционная)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Частота приёма / введения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Механизм действия",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Наличие в клинических рекомендациях",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Стоимость терапии/доступность для пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Личный позитивный опыт использования",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Предпочтения пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Анамнез пациента; пол, возраст, сопутствующие заболевания и т. д.",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Рекомендации коллег/ экспертов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Препараты",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Аджови",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Анаприлин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Атенолол",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Беталок / Беталок ЗОК",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Венлафаксин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Дулоксетин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Иринэкс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Кьюлипта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Нуртек",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Релатокс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Сертралин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Флуоксетин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 91,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 92,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Препараты D3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Аджови",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Анаприлин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Атенолол",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Беталок / Беталок ЗОК",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Венлафаксин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Дулоксетин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Иринэкс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Кьюлипта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Нуртек",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Релатокс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Сертралин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Флуоксетин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 91,
+          "Text": "{Q310.91T}",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 92,
+          "Text": "{Q310.92T}",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Диспорт",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Диспорт",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Да/Нет AE",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Да",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нет",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Пол AE",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Мужской",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Женский",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Неизвестно / не помню",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Возраст AE",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "лет",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Неизвестно",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Причины D6",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Недостаточный эффект",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Непродолжительный эффект",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нежелательные реакции",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Отсутствие данных по эффективности и переносимости, подтвержденных клиническими исследованиями",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Недостаточность обучения технике инъекций",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Высокая стоимость препарата для пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Отказ пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Причины прекращения D7",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Завышенные ожидания от эффективности",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нежелательные явления",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Стоимость терапии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Ограничения получения препарата на бесплатной основе",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Низкая приверженность пациента терапии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Планирование беременности/беременность",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Потеря контакта с пациентом",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Характеристики",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Сокращение числа дней мигрени в месяц",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Снижение частоты, интенсивности и тяжести приступов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Быстрое наступление эффекта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Длительное сохранение эффекта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Прогнозируемый (= предсказуемый) по выраженности эффект",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Кратность приёма",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Способ применения (пероральный, инъекционный)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Таргетный механизм действия препарата",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Прогнозируемая (= предсказуемая) по времени продолжительность эффекта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Низкая частота нежелательных явлений",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Собственный большой опыт назначения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Данные по эффективности и переносимости препарата, подтвержденные клиническими исследованиями",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 13,
+          "Text": "Наличие препарата в клинических рекомендациях",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 14,
+          "Text": "Рекомендации экспертов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 15,
+          "Code": 15,
+          "Text": "Предоставление компанией-производителем актуальной и полезной медицинской информации о препарате",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 16,
+          "Code": 16,
+          "Text": "Обучение выполнения инъекций на этом препарате",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 17,
+          "Code": 17,
+          "Text": "Желание пациентов продолжать инъекции именно этим препаратом",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Важность 1-7",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "1 – Абсолютно не важно",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "4",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "5",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "6",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "7 – Крайне важно",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Препараты E2",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Аджови",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 7,
+          "Text": "Иринэкс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 8,
+          "Text": "Кьюлипта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 9,
+          "Text": "Нуртек",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 10,
+          "Text": "Релатокс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 91,
+          "Text": "{Q310.91T}",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 92,
+          "Text": "{Q310.92T}",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 97,
+          "Text": "Ни один из перечисленных",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Привлекательность",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "1 – совсем не привлекателен",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2 – скорее не привлекателен",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3 – отчасти привлекателен, отчасти не привлекателен",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "4 – скорее привлекателен",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "5 – чрезвычайно привлекателен",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Характеристики X",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Наличие официально зарегистрированного показания «хроническая мигрень» в инструкции",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Наличие официально зарегистрированного показания «эпизодическая мигрень» в инструкции",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Удобная фасовка / дозировка во флаконе",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Более доступная стоимость курса для пациента по сравнению с текущими аналогами",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Наличие собственной доказательной базы (РКИ) именно при хронической мигрени",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Наличие обучающих программ и мастер-классов от производителя",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Важность 1-5",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "1 – совсем не важно",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2 – скорее не важно",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3 – отчасти важно, отчасти не важно",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "4 – скорее важно",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "5 – очень важно",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Преимущества X",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Более удобная дозировка",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Выше доверие к производителю",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Выше доверие к качеству субстанции",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Лучшая переносимость / профиль безопасности",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Длительность действия",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Широкий спектр показаний (хроническая и эпизодическая мигрень)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 97,
+          "Text": "Не вижу существенных преимуществ перед текущими препаратами",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Вероятность назначения",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "1 – определённо не буду назначать",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2 – скорее всего, не буду назначать",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3 – возможно, буду назначать, возможно, нет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "4 – скорее всего, буду назначать",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "5 – определённо буду назначать",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Пациенты X",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Первичные пациенты, которым БТА назначается впервые",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Пациенты, которые ранее получали БТА (переключение из-за неудовлетворённости эффектом или нежелательных явлений)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Пациенты, которые ранее получали терапию пероральными препаратами (таблетки)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Пациенты, которые ранее получали mAbs",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Барьеры X",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Недостаток личного опыта применения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Отсутствие отзывов коллег о реальной эффективности («эффект новизны»)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Необходимость пересчёта дозировок / опасение несовпадения единиц действия с привычным препаратом",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Высокая стоимость или отсутствие ценового преимущества перед текущими брендами",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Отсутствие у меня сертификата / навыка введения БТА при мигрени",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Нежелание пациентов, связанное с проведением инъекций",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Пол",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Мужской",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Женский",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Возраст X",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Младше 18 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "18-30 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "31-45 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "46-60 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Старше 60 лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 7,
+          "Text": "Любой возраст",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Занятость",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Работает",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Не работает",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Не имеет значения",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Степень тяжести",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Низкочастотная эпизодическая мигрень",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Высокочастотная эпизодическая мигрень",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Хроническая мигрень",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Месяцев/лет",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "месяцев",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "лет",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Сопутствующие",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Заболевания ЖКТ",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Сердечно-сосудистые заболевания",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Депрессия и тревожные расстройства",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Заболевания печени и почек",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Миофасциальный синдром",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 97,
+          "Text": "Нет сопутствующих заболеваний",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Лекарственная нагрузка",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Низкая (1-2 препарата)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Умеренная (3-4 препарата)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Высокая (5-9 препаратов)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Экстремальная (более 9 препаратов)",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Финансы",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Ниже среднего",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Средние",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Выше среднего",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Дневники",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "1",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "4",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Медорганизация",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Государственная амбулаторная",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Государственная стационарная (дневной / круглосуточный стационар)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Частная клиника",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Статус обращения",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Первичное",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Повторное",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Форма мигрени",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Низкочастотная эпизодическая (≤7 дней с головной болью в месяц)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Высокочастотная эпизодическая (8-14 дней с головной болью в месяц)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Хроническая (≥15 дней с головной болью в месяц)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Мес/лет/нет данных",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "мес.",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "лет",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Лет/мес/нет данных",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "лет",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "мес.",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Динамика мигрени",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Без изменений: низкочастотная эпизодическая",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Без изменений: высокочастотная эпизодическая",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Без изменений: хроническая",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Ухудшение: низкочастотная эпизодическая → высокочастотная эпизодическая",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Ухудшение: низкочастотная эпизодическая → хроническая",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Ухудшение: высокочастотная эпизодическая → хроническая",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Улучшение: высокочастотная эпизодическая → низкочастотная эпизодическая",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Улучшение: хроническая → высокочастотная эпизодическая",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Улучшение: хроническая → низкочастотная эпизодическая",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Динамика группа",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Без изменений (stable)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Ухудшение (worse)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Улучшение (improvement)",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Как попал",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "По направлению врача из <b>другой</b> медицинской организации",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "По направлению врача из <b>той же</b> медицинской организации",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Обратился самостоятельно",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 98,
+          "Text": "Другое (уточните)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Кто установил",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Я сам(а)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Другой невролог",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Невролог, специализирующийся на головной боли (цефалголог)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Терапевт / врач общей практики",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 98,
+          "Text": "Другой специалист (уточните)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Q11 время",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "лет",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "мес.",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 96,
+          "Text": "Профилактика назначена одновременно с лечением приступов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 97,
+          "Text": "Профилактика ещё не назначалась",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Q12 время",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "лет",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "мес.",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 97,
+          "Text": "Впервые назначена сегодня",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Q13 схемы",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "схем",
+          "ExportedFlags": {
+            "OpenValueNum": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 97,
+          "Text": "Не получал лечение до назначения профилактической терапии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Схемы Q14а",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Гепант (монотерапия)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "mAbs (монотерапия)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "БТА (монотерапия)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Антидепрессант (монотерапия)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Бета-блокатор (монотерапия)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "БТА + гепанты / mAbs",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "БТА + б-блокаторы/Антидепрессанты",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "mAbs + гепанты",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "mAbs + б-блокаторы/антидепрессанты",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "гепанты + б-блокаторы/антидепрессанты",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "б-блокаторы + антидепрессанты",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Q14б длительность",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Менее 1 месяца",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "1-3 месяца",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "4-6 месяцев",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "7-12 месяцев",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "От года до 2х лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Более 2х лет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Оплата",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Полностью за счёт пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Бесплатно для пациента в рамках ОМС",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Иное бесплатное обеспечение (уточните)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Почему схема",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Ожидаемое сокращение числа дней мигрени / частоты и тяжести приступов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Профиль безопасности / переносимость с учётом особенностей пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Лекарственная форма и частота приема / введения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Механизм действия",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Наличие в клинических рекомендациях",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Стоимость / доступность терапии для пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Собственный положительный опыт назначения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Предпочтения пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 98,
+          "Text": "Другое (уточните)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Препараты Q17",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Аджови (мг)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 7,
+          "Text": "Иринэкс (мг)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 8,
+          "Text": "Кьюлипта (мг)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 9,
+          "Text": "Нуртек (мг)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 10,
+          "Text": "Релатокс (ед)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 91,
+          "Text": "Другой препарат 1",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 92,
+          "Text": "Другой препарат 2",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Причины отмены",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Недостаточная эффективность",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Эффект ниже ожиданий пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нежелательные явления / плохая переносимость",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Высокая стоимость для пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Ограничен доступ к бесплатному обеспечению",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Трудности соблюдения схемы лечения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Отказ пациента от продолжения терапии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Изменение жизненной ситуации (напр. беременность)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Достижение устойчивой ремиссии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 98,
+          "Text": "Другое (уточните)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 99,
+          "Text": "Причина неизвестна",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Продолжать",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Да",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 99,
+          "Text": "Решение пока не принято",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Q20 другая терапия",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нет, пациент всегда получал такую же профилактическую терапию, то есть текущую",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Да, ранее пациент получал другую профилактическую терапию, отличную от текущей",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Препараты Q21",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Аджови",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Анаприлин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Атенолол",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Беталок / Беталок ЗОК",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Венлафаксин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Дулоксетин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Иринэкс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Кьюлипта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Нуртек",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Релатокс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Сертралин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Флуоксетин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 98,
+          "Text": "Другой препарат (укажите название)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 99,
+          "Text": "Нет данных",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableRepeat": true
+          }
+        }
+      ]
+    }
+  ]
+}
