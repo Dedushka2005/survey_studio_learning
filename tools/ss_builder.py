@@ -293,6 +293,12 @@ class Questionnaire:
             'ScriptGlobalFunctions': functions,
         }
         if self.cycle_sep:
+            # Новые анкеты (с разделителем цикла) — свойства выгрузки, как договорились 15.12.2026 (шпаргалка, раздел 8):
+            # множественный выбор — категориальный, «Автоматически формировать имена» (AddSubstitutionsToTemplates),
+            # разделители: ответ «_», строка «xr», цикл «xc». Анкеты в поле (без cycle_sep) не трогаем.
+            data['MultipleChoiceExportMode'] = 1
+            data['ColumnCodeTemplateSeparator'] = '_'
+            data['RowCodeTemplateSeparator'] = 'xr'
             data['CycleTemplateSeparator'] = self.cycle_sep
         for key, value in (('ScriptPreProcessing', self.preprocessing),
                            ('ScriptPostProcessing', self.postprocessing),
