@@ -403,6 +403,17 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
   источники циклов «`Q.reset(); for (…) { if (…) Q[…].checked = true; } return Q.isAnswered ? answered : skip;`».
   Свои функции в условии (`catActive(code)`, `assessedBrands(1)`) он не разбирает — у таких вопросов база в ADL
   ставится руками. Нужна база автоматически — условие писать прямо в скрипте, через `QN.isChecked(code)` и т. п.
+  **Добавлено 16.12.2026 (Migraine):** `Q.hide(10)`; `if (усл) Q.rows.show(k)` / `hide`; строка «итого»
+  `for (let c of [6, 7]) { if (Q.rows[c].visible) Q.rows.show(902); }`; скрытие ответов циклом
+  `for (let c of Q.answers.getCodes()) { if (QN.isChecked(c)) Q.hide(c); }`; `numRow(…) + numRow(…) === 0` → skip;
+  источник цикла по кодам без цикла (`Q.reset(); if (…) Q[1].checked = true; …`); столбцы таблицы
+  `Q.columns.hideAll(); for (…) { if (…) Q.columns.show(c); } if (!Q.columns.hasVisible) return skip;`;
+  `questions[N * 100 + Q.sourceAnswerCode]`; функции «вопрос того же дневника» `dq`/`dqi` (по определению).
+  Не разбирает: вычисляемые служебные (значение считает скрипт), `isDysportOther`/`fuzzyFindByAliases`.
+  **Цикл в цикле (дневники)** — два ADL: `<имя>.adl` и `<имя>_dr.adl` (один дневник, номер дневника из имён
+  уходит). **Таблица с несколькими ответами** (`QE2xr1_1.._8`) — ось на строку `QE2xr1`, справочник `QE2.smt`,
+  разворот по столбцам с базой столбца. «Другое» 91/92 с одинаковой подписью — так и оставляем: на обработке
+  переименовываются (решение пользователя 16.12.2026).
 - Анкета собирается генератором на Python (`surveys/<проект>/build.py` → JSON для импорта), а не вручную в редакторе.
   Правки вносятся в генератор, затем файл пересобирается. Новая анкета — копия `surveys/_template/`.
 - **Общая библиотека** (использовать во всех анкетах, пополнять удачными находками):
