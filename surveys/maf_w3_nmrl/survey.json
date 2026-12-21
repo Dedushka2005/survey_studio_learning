@@ -1,0 +1,649 @@
+{
+  "Magic": "SS2EQN",
+  "Version": "2.4",
+  "Name": "MAF W3 NMRL",
+  "ExportedQuestionnaireFlags": {
+    "AddSubstitutionsToTemplates": true,
+    "RunInNewService": true
+  },
+  "ExportedSurveyFlags": {
+    "HideQuestionNumbers": false,
+    "HideAnswerCodes": true
+  },
+  "ScriptGlobalFunctions": "// ============================================================================\n// Общая библиотека функций для анкет SURVEYSTUDIO\n// Вставляется в раздел «Функции» анкеты генератором (tools/ss_builder.py).\n// Тексты \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\" и \"Благодарим вас за уделенное время! До свидания.\" подставляются при сборке.\n// ============================================================================\n\n// Скринаут с результатом «Скрининг» (не подходит по критериям отбора).\n// Использование в скрипте после ответа: if (Q.isChecked(3)) return screenOut();\nfunction screenOut() {\n    return exitWithResult(InterviewResult.Screening, \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\");\n}\n\n// Отказ от участия с результатом «Завершено».\nfunction refuseOut() {\n    return exitWithResult(InterviewResult.Exited, \"Благодарим вас за уделенное время! До свидания.\");\n}\n\n// Число в строке табличного числового вопроса (0, если строка скрыта или пуста).\nfunction numRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return 0;\n    let v = row.answer.openValueNum;\n    return v === undefined ? 0 : v;\n}\n\n// Сумма чисел во всех видимых строках табличного числового вопроса.\nfunction sumRows(q) {\n    let total = 0;\n    for (let code of q.rows.getCodes()) total += numRow(q, code);\n    return total;\n}\n\n// Показать только строки, для кодов которых predicate(code) вернул true.\n// Пример: showRowsWhere(Q, function (code) { return numRow(Q10, code) > 0; });\nfunction showRowsWhere(q, predicate) {\n    q.rows.hideAll();\n    for (let code of q.rows.getCodes()) {\n        if (predicate(code)) q.rows.show(code);\n    }\n}\n\n// Показать только варианты ответа, для кодов которых predicate(code) вернул true.\nfunction showAnswersWhere(q, predicate) {\n    q.answers.hideAll();\n    for (let code of q.answers.getCodes()) {\n        if (predicate(code)) q.answers.show(code);\n    }\n}\n\n// Строка «Другое» числовой таблицы: если указано число > 0 — требовать уточнение текста,\n// если вписан текст — требовать число. Строку можно сделать необязательной флагом CustomRowValidation.\n// Использование в скрипте после ответа: return requireRowText(Q, 98);\nfunction requireRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let v = row.answer.openValueNum;\n    if (v !== undefined && v > 0 && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    if (row.openValueTxt && v === undefined) {\n        return error('Пожалуйста, укажите значение для варианта «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// Подставить текст «Другое» из строки вопроса src в текст строки вопроса dst.\nfunction copyOtherText(src, dst, code) {\n    if (dst.rows[code] === undefined || src.rows[code] === undefined) return;\n    let txt = src.rows[code].openValueTxt;\n    setTexts(dst.rows[code], {ru: txt ? 'Другое: ' + txt : 'Другое', en: txt ? 'Other: ' + txt : 'Other'});\n}\n\n// Текст выбранных ответов через запятую (для «другого» — вписанный текст).\nfunction checkedText(q) {\n    let parts = [];\n    for (let a of q.getChecked()) {\n        parts.push(a.settings.openValueTxt && a.openValueTxt ? a.openValueTxt : a.plainText);\n    }\n    return parts.join(', ');\n}\n\n// ---------------------------------------------------------------------------\n// Автоответ, если после фильтра остался один вариант (приём из анкеты пользователя)\n// Использовать только там, где единственный вариант — логически вынужденный ответ\n// («чаще всего» из одного регулярно назначаемого, ранжирование одной компании и т.п.).\n// ---------------------------------------------------------------------------\n\n// Вопрос с выбором: один видимый вариант — отметить и не показывать; ни одного — пропустить.\n// Использование в скрипте перед показом:\n//   Q.showOnly(Q23.getCheckedCodes());\n//   return autoAnswerIfSingle(Q);\nfunction autoAnswerIfSingle(q) {\n    let codes = q.answers.getVisibleCodes();\n    if (codes.length === 1) {\n        q[codes[0]].checked = true;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Числовая таблица (доли, сумма = total): одна видимая строка — вписать total и не показывать.\n// Использование: showRowsWhere(Q, …); return autoFillIfSingle(Q, 100);\nfunction autoFillIfSingle(q, total) {\n    let codes = q.rows.getVisibleCodes();\n    if (codes.length === 1) {\n        q.rows[codes[0]].answer.openValueNum = total;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Проверка суммы видимых строк числовой таблицы (скрипт после ответа).\n// Использование: return requireSum(Q, 100);  или  return requireSum(Q, Q16.openValueInt);\nfunction requireSum(q, target) {\n    let total = +sumRows(q).toFixed(2);\n    if (total !== target) {\n        return error('Сумма значений должна быть равна ' + target + '. Сейчас: ' + total + '.');\n    }\n    return ok;\n}\n\n// Выделить строку таблицы красным и вернуть ошибку (скрипт после ответа).\n// Перед проверками вызвать resetRowMarks(Q), чтобы снять старые выделения.\n//   resetRowMarks(Q);\n//   if (…) return rowError(Q, code, 'Ранее вы сказали, что …');\nfunction rowError(q, code, message) {\n    rewrapText(q.rows[code], t => '<font color=\"red\"><b>' + t + '</b></font>');\n    return error(message);\n}\n\nfunction resetRowMarks(q) {\n    for (let row of q.rows.getVisible()) rewrapText(row, t => t);\n}\n\n// ---- Многоязычные анкеты ----\n// Присвоить .text в многоязычной анкете нельзя («Unable to edit text in a multilingual survey»):\n// текст меняется отдельно для каждого языка через textLocalizations. Для такой анкеты в «Функциях»\n// объявить список языков:  const LANGS = [Language.ru, Language.en];\n// Без LANGS функции ниже работают как в обычной анкете (через .text).\n\n// Изменить текст вопроса/ответа/строки/колонки: f(старый текст) -> новый, для каждого языка.\n//   editText(Q.rows[5], t => '<b>' + t + '</b>');\nfunction editText(obj, f) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = f(String(obj.text));\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = f(String(obj.textLocalizations[L]));\n}\n\n// Задать текст явно для каждого языка: setTexts(Q[99], {ru: 'Ни один из перечисленных', en: 'None of the above'})\nfunction setTexts(obj, texts) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = texts.ru;\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = texts[L];\n}\n\n// Заменить текст на wrap(текст без разметки) — для подсветки строк (rowError / resetRowMarks).\nfunction rewrapText(obj, wrap) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = wrap(obj.plainText);\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = wrap(stripTags(obj.textLocalizations[L]));\n}\n\nfunction stripTags(s) {\n    return String(s).replace(/<[^>]*>/g, '');\n}\n\n// Текст на языке респондента (для error(), переменных подстановки): tr({ru: 'Ошибка', en: 'Error'})\nfunction tr(texts) {\n    let lang = String(getCurrentLanguage());\n    return texts[lang] !== undefined ? texts[lang] : texts.ru;\n}\n\n// Строка «Другое» таблицы с НЕСКОЛЬКИМИ ответами (галочку респондент снимает сам):\n// вписан текст — нужен ответ в строке; есть ответ — нужен текст.\n// Для таблицы с ОДНИМ ответом — otherChoiceRow() (там радиокнопку без текста иначе не снять).\nfunction requireChoiceRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let answered = row.getCheckedCodes().length > 0;\n    if (row.openValueTxt && !answered) {\n        return error('Пожалуйста, дайте ответ в строке «' + row.plainText + '»');\n    }\n    if (answered && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// ✅ СТАНДАРТ для строки «Другое (укажите)» в таблице с ОДНИМ ответом (HCP Q8, проверено 12.10.2026).\n// В таблице с несколькими ответами — requireChoiceRowText().\n// Снять радиокнопку в таблице респондент не может (скриптом в браузере тоже нельзя), поэтому снимаем на сервере:\n// вписан текст без ответа — ошибка; ответ без текста — один раз предупреждаем,\n// при повторном «Далее» с тем же ответом снимаем отметки строки.\n// Использование в скрипте после ответа: return otherChoiceRow(Q, 96);\n// Если в вопросе есть и другие проверки — их раньше, а otherChoiceRow последней строкой (return otherChoiceRow(…)).\n// Строка — флаги OTHER_CHOICE_ROW из ss_builder (необязательная, с текстом, не перемешивается).\nfunction otherChoiceRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'otherRow_' + q.number + '_' + code;\n    let checked = row.getCheckedCodes();\n    if (row.openValueTxt) {\n        V[key] = '';\n        if (checked.length === 0) return error('Пожалуйста, дайте ответ в строке «Другое»');\n        return ok;\n    }\n    if (checked.length === 0) { V[key] = ''; return ok; }\n    if (V[key] !== checked.join(',')) {\n        V[key] = checked.join(',');\n        return error('Вы не вписали свой вариант в строке «Другое». '\n            + 'Если нажмете «Далее», ответ в этой строке будет удален.');\n    }\n    V[key] = '';\n    for (let c of checked) row[c].checked = false;\n    return ok;\n}\n\n// Число в открытом поле варианта ответа (OpenValueNum) в пределах min–max: у варианта своих границ нет,\n// AnswerNumberFrom/To — одни на весь вопрос. Возвращает текст ошибки или '' (вариант не выбран / число в порядке).\n// Использование в скрипте после ответа (месяцы 0–12, годы 1–возраст):\n//   let msg = openNumRangeMsg(Q, 1, 0, 12, 'месяцев') || openNumRangeMsg(Q, 2, 1, age, 'лет');\n//   if (msg) return error(msg);\nfunction openNumRangeMsg(q, code, min, max, what) {\n    if (!q.isChecked(code)) return '';\n    let v = q[code].openValueNum;\n    if (v === undefined || v === null || isNaN(v) || v < min || v > max) {\n        return 'Укажите число ' + what + ' от ' + min + ' до ' + max + '.';\n    }\n    return '';\n}\n\n// Нестрогая проверка: при первом «Далее» показать предупреждение, при повторном нажатии\n// с теми же ответами — пропустить. Если ответ изменили и условие снова выполняется — предупредить снова.\n// Использование в скрипте после ответа:\n//   return softWarning(Q, Q.rows.getVisible().some(r => r.answer.openValueNum > 12),\n//                      'Вы указали больше 12. Проверьте, пожалуйста, верно ли указано число.');\nfunction softWarning(q, condition, message) {\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'softWarning_' + q.number;\n    if (!condition) { V[key] = ''; return ok; }\n    let signature = answerSignature(q);\n    if (V[key] === signature) return ok;\n    V[key] = signature;\n    return error(message);\n}\n\n// Строка-«слепок» ответа на вопрос (для softWarning): числа/тексты строк, открытые значения, коды.\nfunction answerSignature(q) {\n    let parts = [];\n    try {\n        for (let row of q.rows.getVisible()) {\n            parts.push(row.code + ':' + row.answer.openValueNum + ':' + row.answer.openValueTxt + ':' + row.openValueTxt);\n        }\n    } catch (e) { }\n    try { parts.push(String(q.openValueNum) + ':' + String(q.openValueTxt)); } catch (e) { }\n    try { parts.push(q.getCheckedCodes().join(',')); } catch (e) { }\n    return parts.join('|');\n}\n\n// ❌ УСТАРЕЛО: SURVEYSTUDIO не умеет фильтровать варианты в «Таблица: выпадающий список» (ответ поддержки).\n// Оставлено только для совместимости со старой анкетой Aesthetics RU. В новых анкетах не использовать.\nfunction filterDropdown(q, codes) {\n    if (codes.length === 0) return;\n    let isDropdownList = function (list) {\n        return list !== undefined && list.getCodes().indexOf(900) === -1 && list.count > 1;\n    };\n    try {\n        if (isDropdownList(q.answers)) { q.answers.showOnly(codes); return; }\n    } catch (e) { }\n    for (let row of q.rows.getAll()) {\n        try {\n            if (isDropdownList(row.answers)) row.answers.showOnly(codes);\n        } catch (e) { }\n    }\n}\n\n// Найти в тексте упоминания по словарю синонимов { код: ['вариант1', 'вариант2'] }.\n// Регистр, пробелы и знаки препинания не учитываются. Возвращает массив кодов.\nfunction findByAliases(text, aliases, codes) {\n    let norm = String(text).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]/g, '');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        for (let a of list) {\n            if (norm.indexOf(a) > -1) { found.push(code); break; }\n        }\n    }\n    return found;\n}\n\n// Расстояние Левенштейна: сколько букв надо вставить, удалить или заменить, чтобы из a получить b.\nfunction levenshtein(a, b) {\n    let prev = [];\n    for (let j = 0; j <= b.length; j++) prev.push(j);\n    for (let i = 1; i <= a.length; i++) {\n        let cur = [i];\n        for (let j = 1; j <= b.length; j++) {\n            let cost = a[i - 1] === b[j - 1] ? 0 : 1;\n            cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost));\n        }\n        prev = cur;\n    }\n    return prev[b.length];\n}\n\n// Нечёткий поиск марок в открытом ответе: как findByAliases, но прощает опечатки.\n// aliases: { код: ['диспорт', 'dysport'] } — варианты строчными буквами, без пробелов.\n// Регистр, ё/е, пробелы и знаки не важны; слово считается совпавшим, если отличается от варианта\n// не больше чем на 1 букву (вариант 5-7 букв) или на 2 буквы (8 и больше); короче 5 букв — только точно.\n// Слова проверяются и попарно слитно («дис порт»). Возвращает массив найденных кодов.\nfunction fuzzyFindByAliases(text, aliases, codes) {\n    let norm = String(text || '').toLowerCase().replace(/ё/g, 'е');\n    let words = norm.split(/[^a-zа-я]+/).filter(function (w) { return w.length > 0; });\n    let parts = words.slice();\n    for (let i = 0; i + 1 < words.length; i++) parts.push(words[i] + words[i + 1]);\n    let joined = words.join('');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        let hit = list.some(function (a) {\n            // короткие варианты (дисп, дсп, д-т) — только целым словом или парой слов, не кусочком текста\n            if (a.length >= 5 && joined.indexOf(a) > -1) return true;\n            let tol = a.length >= 8 ? 2 : (a.length >= 5 ? 1 : 0);\n            return parts.some(function (w) {\n                return Math.abs(w.length - a.length) <= tol && levenshtein(w, a) <= tol;\n            });\n        });\n        if (hit) found.push(code);\n    }\n    return found;\n}",
+  "MultipleChoiceExportMode": 1,
+  "ColumnCodeTemplateSeparator": "_",
+  "RowCodeTemplateSeparator": "xr",
+  "CycleTemplateSeparator": "xc",
+  "ScriptPostProcessing": "if (interview.result == InterviewResult.Overquoting) {\n    return exit(\"К сожалению, мы уже набрали достаточное число участников. Будем рады Вашему участию в других наших исследованиях!\");\n}",
+  "ScriptCSS": "/* Переносы строк (\\n) в сообщениях об ошибках */\n[data-part='alert'][data-alert='error'] {\n    white-space: pre-line;\n}",
+  "Questions": [
+    {
+      "OrderIdx": 1,
+      "Number": 1,
+      "Text": "<p>СЛУЖЕБНЫЙ: Rid (номер респондента из базы контактов)</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "Rid",
+      "ScriptBeforeShow": "if (Q.isAnswered) return answered;\nlet rid = typeof contact !== 'undefined' && contact && contact.data ? Number(contact.data['Rid']) : NaN;\nif (rid > 0) {\n    Q.openValueNum = rid;\n    return answered;\n}\nif (isTesting() || isValidation()) return skip;\nreturn exit(\"Ссылка на опрос недействительна. Пожалуйста, воспользуйтесь ссылкой из приглашения.\");",
+      "AnswerNumberFrom": 1,
+      "AnswerNumberTo": 99999
+    },
+    {
+      "OrderIdx": 2,
+      "Number": 10,
+      "Text": "<p><b>Здравствуйте, уважаемый доктор!</b></p><p>Мы представляем компанию «IQVIA». Мы проводим опросы врачей Республики Казахстан по различным темам. Сейчас мы проводим опрос, посвящённый лечению пациентов с EGFR-мутантным немелкоклеточным раком лёгкого (далее НМРЛ).</p><p>Ваши ответы и личные данные останутся строго конфиденциальными: будут сообщены только обобщённые данные после статистической обработки. Опрос займёт около 12 минут. Нам очень важно Ваше мнение, и мы будем благодарны, если Вы согласитесь ответить на вопросы.</p><p>Заранее спасибо за участие в исследовании!</p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "INTRO"
+    },
+    {
+      "OrderIdx": 3,
+      "Number": 100,
+      "Text": "<p><b>КЛИНИЧЕСКИЙ СЛУЧАЙ</b></p><p><b>Пожалуйста, внимательно прочитайте клинический случай и ответьте на вопросы.</b><br>Случай вымышленный и используется только для целей исследования.</p><div style=\"border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;\"><p><b>Женщина, 58 лет,</b> никогда не курила. ECOG 1. Масса тела 64 кг. Работает бухгалтером, живёт с семьёй.</p><p><b>Жалобы 3 месяца:</b> сухой кашель, одышка при нагрузке, слабость, похудела на 6 кг. Лечение «бронхита» без эффекта.</p><p><b>Сопутствующие заболевания:</b> контролируемая артериальная гипертензия. Тромбозов, кровотечений, интерстициальных заболеваний лёгких, хронических кожных и глазных болезней не было.</p><p><b>Обследование</b></p><ul style=\"margin:4px 0 8px 0; padding-left:22px;\"><li>Аденокарцинома нижней доли левого лёгкого 4,6 × 3,9 см; метастазы в лимфоузлы средостения</li><li>Множественные (&gt;10) метастазы в обеих долях печени</li><li>Других метастазов нет, МРТ головного мозга — без метастазов</li><li>Стадия IVB (cT2bN2M1c)</li><li>EGFR L858R (экзон 21); ALK и ROS1 — отрицательно; PD-L1 TPS 5%</li><li>АЛТ и АСТ — до 1,3 × ВГН, билирубин в норме; ЛДГ 1,5 × ВГН; функция почек сохранна</li></ul><p>Коагулограмма, остальные анализы, ЭКГ и ЭхоКГ — без особенностей</p><p><b>Пациентка обдуманно отказалась от химиотерапии.</b> Для неё важны контроль болезни, качество жизни и возможность работать.</p></div><p><b>Какое лечение Вы считаете оптимальным для этой пациентки?</b></p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A1",
+      "Comment": "Считайте, что все варианты одинаково доступны: ограничений по финансированию и закупкам нет.",
+      "AnswerList": "Лечение A1"
+    },
+    {
+      "OrderIdx": 4,
+      "Number": 110,
+      "Text": "<p>Почему Вы выбрали «{Q100}»? Какие особенности этой пациентки повлияли на Ваш выбор?</p>",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A2"
+    },
+    {
+      "OrderIdx": 5,
+      "Number": 120,
+      "Text": "<p>Рассматриваете ли Вы для этой пациентки ещё какой-либо вариант лечения из списка?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A3",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 6,
+      "Number": 130,
+      "Text": "<p>Какой именно вариант Вы бы ещё рассмотрели?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A3x1",
+      "ScriptBeforeShow": "Q.hide(Q100.getCheckedCode());",
+      "Condition": "Q120 = 1",
+      "AnswerList": "Лечение A1"
+    },
+    {
+      "OrderIdx": 7,
+      "Number": 140,
+      "Text": "<p>Какое утверждение ближе к Вашему мнению?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A4",
+      "Condition": "Q120 = 1",
+      "AnswerList": "Утверждение A4"
+    },
+    {
+      "OrderIdx": 8,
+      "Number": 150,
+      "Text": "<p>Пациентке назначают амивантамаб + лазертиниб. Что, по Вашему мнению, нужно сделать с самого начала лечения?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A5",
+      "AnswerList": "Профилактика A5"
+    },
+    {
+      "OrderIdx": 9,
+      "Number": 200,
+      "Text": "<p><b>Продолжение клинического случая</b></p><div style=\"border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;\"><p>Амивантамаб + лазертиниб были недоступны, пациентка получала <b>осимертиниб</b>. Был частичный ответ.</p><p><b>Через 13 месяцев</b> — прогрессирование: новые метастазы в печени, увеличение лимфоузлов средостения; в головном мозге очагов нет. ECOG 1, функция печени позволяет проводить лечение.</p><p><b>Жидкостная биопсия (NGS):</b> мутация EGFR L858R сохраняется; амплификация MET, мутация T790M и другие известные механизмы резистентности <b>не выявлены</b>.</p><p>Теперь пациентка <b>готова к химиотерапии</b>, если это даст ей больше пользы.</p></div><p><b>Какое лечение Вы считаете оптимальным для этой пациентки?</b></p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B1",
+      "Comment": "Считайте, что все варианты одинаково доступны: ограничений по финансированию и закупкам нет.",
+      "AnswerList": "Лечение B1"
+    },
+    {
+      "OrderIdx": 10,
+      "Number": 210,
+      "Text": "<p>Почему Вы выбрали «{Q200}»? Какие особенности этой пациентки повлияли на Ваш выбор?</p>",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B2"
+    },
+    {
+      "OrderIdx": 11,
+      "Number": 220,
+      "Text": "<p>Рассматриваете ли Вы для этой пациентки ещё какой-либо вариант лечения из списка?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B3",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 12,
+      "Number": 230,
+      "Text": "<p>Какой именно вариант Вы бы ещё рассмотрели?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B3x1",
+      "ScriptBeforeShow": "Q.hide(Q200.getCheckedCode());",
+      "Condition": "Q220 = 1",
+      "AnswerList": "Лечение B1"
+    },
+    {
+      "OrderIdx": 13,
+      "Number": 240,
+      "Text": "<p>Какое утверждение ближе к Вашему мнению?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B4",
+      "Condition": "Q220 = 1",
+      "AnswerList": "Утверждение B4"
+    },
+    {
+      "OrderIdx": 14,
+      "Number": 300,
+      "Text": "<p><b>ВОПРОСЫ О ЛЕЧЕНИИ EGFR-МУТАНТНОГО НМРЛ</b></p><p>Какие утверждения о EGFR-мутантном НМРЛ Вы считаете верными?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "C1",
+      "AnswerList": "Утверждения C1"
+    },
+    {
+      "OrderIdx": 15,
+      "Number": 310,
+      "Text": "<p>Какие утверждения о подкожной форме амивантамаба Вы считаете верными?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "C2",
+      "AnswerList": "Утверждения C2"
+    },
+    {
+      "OrderIdx": 16,
+      "Number": 320,
+      "Text": "<p>Как Вы оцениваете безопасность каждого препарата? Для каждого препарата выберите одно утверждение.</p>",
+      "QuestionType": "Table_SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "C3",
+      "RowList": "Препараты C3",
+      "AnswerList": "Безопасность C3"
+    },
+    {
+      "OrderIdx": 17,
+      "Number": 330,
+      "Text": "<p><b>ВЗАИМОДЕЙСТВИЕ С МЕДИЦИНСКИМИ ОТДЕЛАМИ КОМПАНИЙ</b></p><p>Визиты сотрудников медицинского отдела (медицинский советник, MSL) каких компаний по теме «рак лёгкого» Вы помните за последние 3 месяца?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "C4",
+      "Comment": "Отметьте все компании, визиты сотрудников медицинского отдела которых Вы помните.",
+      "ScriptAfterAnswer": "return exitWithResult(InterviewResult.Completed, \"Спасибо за участие в исследовании!\");",
+      "AnswerList": "Компании C4"
+    }
+  ],
+  "AnswerLists": [
+    {
+      "Name": "Да/Нет",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Да",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нет",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Лечение A1",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Осимертиниб",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Амивантамаб + лазертиниб",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Ингибитор PD-1/PD-L1",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "ИТК EGFR 1–2-го поколения (отдельно или с рамуцирумабом / бевацизумабом)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Осимертиниб + химиотерапия на основе платины",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Утверждение A4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Я рассматриваю оба варианта, но лучшим считаю «{Q100}»",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Для этого пациента оба варианта равноценны",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Профилактика A5",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Назначить профилактическую антикоагулянтную терапию на первые 4 месяца",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "С первого дня начать профилактику кожных реакций (антибиотик тетрациклинового ряда внутрь, уход за кожей и ногтями)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Провести премедикацию перед первым введением амивантамаба, чтобы снизить риск инфузионных реакций",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Снизить стартовую дозу амивантамаба всем пациентам",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Профилактика не нужна — нежелательные явления лечат, когда они появятся",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Лечение B1",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Химиотерапия: карбоплатин + пеметрексед",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Амивантамаб + карбоплатин + пеметрексед",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Атезолизумаб + бевацизумаб + карбоплатин + паклитаксел",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Продолжить осимертиниб + локальное лечение очагов в печени",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Осимертиниб + химиотерапия на основе платины",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Сначала биопсия ткани: начинать лечение, только когда станет известен механизм резистентности",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Утверждение B4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Я рассматриваю оба варианта, но лучшим считаю «{Q200}»",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Для этого пациента оба варианта равноценны",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Утверждения C1",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Опухоль неоднородна: в ней есть клетки с разными молекулярными изменениями, и со временем они приводят к резистентности",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Амплификация MET — один из частых механизмов резистентности к осимертинибу",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "При прогрессировании на осимертинибе в 1-й линии основной механизм резистентности — мутация T790M",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Одновременное воздействие на EGFR и MET в 1-й линии уменьшает частоту приобретённой резистентности по сравнению с осимертинибом",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Амивантамаб блокирует EGFR и MET и дополнительно привлекает к опухоли иммунные клетки",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Монотерапия ИТК EGFR обеспечивает длительный контроль у большинства пациентов, поэтому усиливать 1-ю линию не нужно",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Утверждения C2",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Инфузионные реакции возникают значительно реже, чем при внутривенном введении",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Введение занимает минуты, а не часы",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Эффективность сопоставима с внутривенной формой",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Подкожная форма уступает внутривенной по эффективности",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Преимущество подкожной формы — только в удобстве для пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Препараты C3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Осимертиниб",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Афатиниб",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Амивантамаб",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Датопотамаб дерукстекан",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Бевацизумаб",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Безопасность C3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Мало знаком, опыта нет, безопасность неясна",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Почти не вызывает нежелательных реакций, особого внимания не требует",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Безопасность управляема: препарат хорошо изучен, есть доказанные схемы профилактики, которые заметно снижают частоту и тяжесть нежелательных реакций",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Профиль безопасности известен, но специальных схем профилактики нет",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Компании C4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Johnson &amp; Johnson",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "AstraZeneca",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Roche",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "MSD",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Bristol Myers Squibb",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Pfizer",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Novartis",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Takeda",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Boehringer Ingelheim",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Eli Lilly",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Biocad",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Другая компания (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 13,
+          "Text": "Не помню таких визитов / визитов не было",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    }
+  ]
+}
