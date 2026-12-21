@@ -175,8 +175,8 @@ questions.repeatIfNot(2, 3, 1);   // для невыбранных
 - **Текст в рамке** (клинический случай на одном экране с вопросом, MAF W3 NMRL 21.12.2026): в тексте вопроса
   `<div style="border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;">…</div>` (в `ss_builder`:
   `box(html)`, `ul(*пункты)`, `p(*абзацы)` — с 21.12.2026, MAF NMRL/MM/DERM), списки —
-  `<ul><li>`, а не «•» (просьба пользователя). Вопрос после рамки — жирным, как в ТЗ. ⚠️ Вид в системе и на
-  телефоне не проверен.
+  `<ul><li>`, а не «•» (просьба пользователя). Вопрос после рамки — жирным, как в ТЗ. ✅ В системе работает
+  (тест NMRL 21.12.2026; редактор переписывает стиль: `#8a8a8a` → `rgba(138, 138, 138, 1)`); ⚠️ телефон не проверен.
 - **Раскрывающийся блок** («Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь» → открывается
   описание, повторное нажатие — закрывается; ✅ проверено пользователем 11.12.2026): HTML-тег `<details>` прямо
   в тексте вопроса (редактор, режим исходного кода `</>`), без скриптов:
@@ -390,7 +390,8 @@ Table_Text, Table_Numeric, Table_SingleChoice, Table_MultipleChoice, Table_Dropd
 Поля вопроса: `Condition, Comment, AnswerList, RowList, ColumnList, MinAnswerCount, MaxAnswerCount,
 AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeShowActions, AfterAnswerActions, OutputColumnTemplate`.
 Флаги ответа: `OpenValueNum, OpenValueTxt, Blocking, AlwaysVisible, DisableReordering, DisableRepeat, GroupHeader, SkipExport`.
-Флаги вопроса: `RandomizeAnswers, RotateAnswers, CanSkip, CustomValidation, SkipExport, ShowRowsOneByOne`.
+Флаги вопроса: `RandomizeAnswers, RotateAnswers, CanSkip, CustomValidation, SkipExport, ShowRowsOneByOne`,
+`SwapRowsAndColumns` (таблица: «Перевернуть таблицу» на листе «Опции», ✅ 21.12.2026).
 
 Значит, анкету можно собрать целиком в JSON и загрузить в систему одним файлом.
 
@@ -1015,3 +1016,12 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
   11.12.2026): служебный вопрос со своим скриптом перед показом + `fuzzyFindByAliases` → уточняющий вопрос показан при
   «Диспорт»/опечатках, пропущен без них; подстановка `{Marka}` из переменной, заданной в скрипте служебного вопроса,
   работает. Рецепт — раздел 6.
+- ✅ **Тест MAF W3 NMRL** (пользователь, 21.12.2026, «всё работает»): клинический случай в рамке (`box`) со списком
+  `<ul>` в тексте вопроса A1/B1; подстановка выбранного ответа `«{Q100}»` в тексте вопроса (A2) и в варианте ответа
+  (A4); «список из A1, кроме выбранного» — `Q.hide(Q100.getCheckedCode())` перед показом; ротация с «Затрудняюсь»
+  на месте (`FIXED` + `Blocking`); завершение `exitWithResult(Completed, …)` после последнего вопроса.
+- ✅ **«Перевернуть таблицу»** (NMRL C3): `Table_SingleChoice` (строки — препараты, один ответ в строке) с флагом
+  `SwapRowsAndColumns` показывается как в ТЗ — препараты в столбцах, «один ответ в каждом столбце». Флаг найден по
+  выгрузке анкеты; в `ss_builder` — `SWAP_TABLE`. ⚠️ Имена колонок в .sav — проверить по живым интервью.
+- ✅ **Правка пользователя в MM A3x1/B3x1** (21.12.2026): `Q.showAll(); if (Q110.getCheckedCode() != 6) { Q.hide(…); }`
+  — «Другое» остаётся в списке «кроме выбранного» (работает в системе, перенесено в build.py).
