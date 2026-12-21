@@ -1,0 +1,605 @@
+{
+  "Magic": "SS2EQN",
+  "Version": "2.4",
+  "Name": "MAF_W3_MM",
+  "ExportedQuestionnaireFlags": {
+    "AddSubstitutionsToTemplates": true,
+    "RunInNewService": true
+  },
+  "ExportedSurveyFlags": {
+    "HideQuestionNumbers": false,
+    "HideAnswerCodes": true
+  },
+  "ScriptGlobalFunctions": "// ============================================================================\n// Общая библиотека функций для анкет SURVEYSTUDIO\n// Вставляется в раздел «Функции» анкеты генератором (tools/ss_builder.py).\n// Тексты \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\" и \"Благодарим вас за уделенное время! До свидания.\" подставляются при сборке.\n// ============================================================================\n\n// Скринаут с результатом «Скрининг» (не подходит по критериям отбора).\n// Использование в скрипте после ответа: if (Q.isChecked(3)) return screenOut();\nfunction screenOut() {\n    return exitWithResult(InterviewResult.Screening, \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\");\n}\n\n// Отказ от участия с результатом «Завершено».\nfunction refuseOut() {\n    return exitWithResult(InterviewResult.Exited, \"Благодарим вас за уделенное время! До свидания.\");\n}\n\n// Число в строке табличного числового вопроса (0, если строка скрыта или пуста).\nfunction numRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return 0;\n    let v = row.answer.openValueNum;\n    return v === undefined ? 0 : v;\n}\n\n// Сумма чисел во всех видимых строках табличного числового вопроса.\nfunction sumRows(q) {\n    let total = 0;\n    for (let code of q.rows.getCodes()) total += numRow(q, code);\n    return total;\n}\n\n// Показать только строки, для кодов которых predicate(code) вернул true.\n// Пример: showRowsWhere(Q, function (code) { return numRow(Q10, code) > 0; });\nfunction showRowsWhere(q, predicate) {\n    q.rows.hideAll();\n    for (let code of q.rows.getCodes()) {\n        if (predicate(code)) q.rows.show(code);\n    }\n}\n\n// Показать только варианты ответа, для кодов которых predicate(code) вернул true.\nfunction showAnswersWhere(q, predicate) {\n    q.answers.hideAll();\n    for (let code of q.answers.getCodes()) {\n        if (predicate(code)) q.answers.show(code);\n    }\n}\n\n// Строка «Другое» числовой таблицы: если указано число > 0 — требовать уточнение текста,\n// если вписан текст — требовать число. Строку можно сделать необязательной флагом CustomRowValidation.\n// Использование в скрипте после ответа: return requireRowText(Q, 98);\nfunction requireRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let v = row.answer.openValueNum;\n    if (v !== undefined && v > 0 && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    if (row.openValueTxt && v === undefined) {\n        return error('Пожалуйста, укажите значение для варианта «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// Подставить текст «Другое» из строки вопроса src в текст строки вопроса dst.\nfunction copyOtherText(src, dst, code) {\n    if (dst.rows[code] === undefined || src.rows[code] === undefined) return;\n    let txt = src.rows[code].openValueTxt;\n    setTexts(dst.rows[code], {ru: txt ? 'Другое: ' + txt : 'Другое', en: txt ? 'Other: ' + txt : 'Other'});\n}\n\n// Текст выбранных ответов через запятую (для «другого» — вписанный текст).\nfunction checkedText(q) {\n    let parts = [];\n    for (let a of q.getChecked()) {\n        parts.push(a.settings.openValueTxt && a.openValueTxt ? a.openValueTxt : a.plainText);\n    }\n    return parts.join(', ');\n}\n\n// ---------------------------------------------------------------------------\n// Автоответ, если после фильтра остался один вариант (приём из анкеты пользователя)\n// Использовать только там, где единственный вариант — логически вынужденный ответ\n// («чаще всего» из одного регулярно назначаемого, ранжирование одной компании и т.п.).\n// ---------------------------------------------------------------------------\n\n// Вопрос с выбором: один видимый вариант — отметить и не показывать; ни одного — пропустить.\n// Использование в скрипте перед показом:\n//   Q.showOnly(Q23.getCheckedCodes());\n//   return autoAnswerIfSingle(Q);\nfunction autoAnswerIfSingle(q) {\n    let codes = q.answers.getVisibleCodes();\n    if (codes.length === 1) {\n        q[codes[0]].checked = true;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Числовая таблица (доли, сумма = total): одна видимая строка — вписать total и не показывать.\n// Использование: showRowsWhere(Q, …); return autoFillIfSingle(Q, 100);\nfunction autoFillIfSingle(q, total) {\n    let codes = q.rows.getVisibleCodes();\n    if (codes.length === 1) {\n        q.rows[codes[0]].answer.openValueNum = total;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Проверка суммы видимых строк числовой таблицы (скрипт после ответа).\n// Использование: return requireSum(Q, 100);  или  return requireSum(Q, Q16.openValueInt);\nfunction requireSum(q, target) {\n    let total = +sumRows(q).toFixed(2);\n    if (total !== target) {\n        return error('Сумма значений должна быть равна ' + target + '. Сейчас: ' + total + '.');\n    }\n    return ok;\n}\n\n// Выделить строку таблицы красным и вернуть ошибку (скрипт после ответа).\n// Перед проверками вызвать resetRowMarks(Q), чтобы снять старые выделения.\n//   resetRowMarks(Q);\n//   if (…) return rowError(Q, code, 'Ранее вы сказали, что …');\nfunction rowError(q, code, message) {\n    rewrapText(q.rows[code], t => '<font color=\"red\"><b>' + t + '</b></font>');\n    return error(message);\n}\n\nfunction resetRowMarks(q) {\n    for (let row of q.rows.getVisible()) rewrapText(row, t => t);\n}\n\n// ---- Многоязычные анкеты ----\n// Присвоить .text в многоязычной анкете нельзя («Unable to edit text in a multilingual survey»):\n// текст меняется отдельно для каждого языка через textLocalizations. Для такой анкеты в «Функциях»\n// объявить список языков:  const LANGS = [Language.ru, Language.en];\n// Без LANGS функции ниже работают как в обычной анкете (через .text).\n\n// Изменить текст вопроса/ответа/строки/колонки: f(старый текст) -> новый, для каждого языка.\n//   editText(Q.rows[5], t => '<b>' + t + '</b>');\nfunction editText(obj, f) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = f(String(obj.text));\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = f(String(obj.textLocalizations[L]));\n}\n\n// Задать текст явно для каждого языка: setTexts(Q[99], {ru: 'Ни один из перечисленных', en: 'None of the above'})\nfunction setTexts(obj, texts) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = texts.ru;\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = texts[L];\n}\n\n// Заменить текст на wrap(текст без разметки) — для подсветки строк (rowError / resetRowMarks).\nfunction rewrapText(obj, wrap) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = wrap(obj.plainText);\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = wrap(stripTags(obj.textLocalizations[L]));\n}\n\nfunction stripTags(s) {\n    return String(s).replace(/<[^>]*>/g, '');\n}\n\n// Текст на языке респондента (для error(), переменных подстановки): tr({ru: 'Ошибка', en: 'Error'})\nfunction tr(texts) {\n    let lang = String(getCurrentLanguage());\n    return texts[lang] !== undefined ? texts[lang] : texts.ru;\n}\n\n// Строка «Другое» таблицы с НЕСКОЛЬКИМИ ответами (галочку респондент снимает сам):\n// вписан текст — нужен ответ в строке; есть ответ — нужен текст.\n// Для таблицы с ОДНИМ ответом — otherChoiceRow() (там радиокнопку без текста иначе не снять).\nfunction requireChoiceRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let answered = row.getCheckedCodes().length > 0;\n    if (row.openValueTxt && !answered) {\n        return error('Пожалуйста, дайте ответ в строке «' + row.plainText + '»');\n    }\n    if (answered && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// ✅ СТАНДАРТ для строки «Другое (укажите)» в таблице с ОДНИМ ответом (HCP Q8, проверено 12.10.2026).\n// В таблице с несколькими ответами — requireChoiceRowText().\n// Снять радиокнопку в таблице респондент не может (скриптом в браузере тоже нельзя), поэтому снимаем на сервере:\n// вписан текст без ответа — ошибка; ответ без текста — один раз предупреждаем,\n// при повторном «Далее» с тем же ответом снимаем отметки строки.\n// Использование в скрипте после ответа: return otherChoiceRow(Q, 96);\n// Если в вопросе есть и другие проверки — их раньше, а otherChoiceRow последней строкой (return otherChoiceRow(…)).\n// Строка — флаги OTHER_CHOICE_ROW из ss_builder (необязательная, с текстом, не перемешивается).\nfunction otherChoiceRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'otherRow_' + q.number + '_' + code;\n    let checked = row.getCheckedCodes();\n    if (row.openValueTxt) {\n        V[key] = '';\n        if (checked.length === 0) return error('Пожалуйста, дайте ответ в строке «Другое»');\n        return ok;\n    }\n    if (checked.length === 0) { V[key] = ''; return ok; }\n    if (V[key] !== checked.join(',')) {\n        V[key] = checked.join(',');\n        return error('Вы не вписали свой вариант в строке «Другое». '\n            + 'Если нажмете «Далее», ответ в этой строке будет удален.');\n    }\n    V[key] = '';\n    for (let c of checked) row[c].checked = false;\n    return ok;\n}\n\n// Число в открытом поле варианта ответа (OpenValueNum) в пределах min–max: у варианта своих границ нет,\n// AnswerNumberFrom/To — одни на весь вопрос. Возвращает текст ошибки или '' (вариант не выбран / число в порядке).\n// Использование в скрипте после ответа (месяцы 0–12, годы 1–возраст):\n//   let msg = openNumRangeMsg(Q, 1, 0, 12, 'месяцев') || openNumRangeMsg(Q, 2, 1, age, 'лет');\n//   if (msg) return error(msg);\nfunction openNumRangeMsg(q, code, min, max, what) {\n    if (!q.isChecked(code)) return '';\n    let v = q[code].openValueNum;\n    if (v === undefined || v === null || isNaN(v) || v < min || v > max) {\n        return 'Укажите число ' + what + ' от ' + min + ' до ' + max + '.';\n    }\n    return '';\n}\n\n// Нестрогая проверка: при первом «Далее» показать предупреждение, при повторном нажатии\n// с теми же ответами — пропустить. Если ответ изменили и условие снова выполняется — предупредить снова.\n// Использование в скрипте после ответа:\n//   return softWarning(Q, Q.rows.getVisible().some(r => r.answer.openValueNum > 12),\n//                      'Вы указали больше 12. Проверьте, пожалуйста, верно ли указано число.');\nfunction softWarning(q, condition, message) {\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'softWarning_' + q.number;\n    if (!condition) { V[key] = ''; return ok; }\n    let signature = answerSignature(q);\n    if (V[key] === signature) return ok;\n    V[key] = signature;\n    return error(message);\n}\n\n// Строка-«слепок» ответа на вопрос (для softWarning): числа/тексты строк, открытые значения, коды.\nfunction answerSignature(q) {\n    let parts = [];\n    try {\n        for (let row of q.rows.getVisible()) {\n            parts.push(row.code + ':' + row.answer.openValueNum + ':' + row.answer.openValueTxt + ':' + row.openValueTxt);\n        }\n    } catch (e) { }\n    try { parts.push(String(q.openValueNum) + ':' + String(q.openValueTxt)); } catch (e) { }\n    try { parts.push(q.getCheckedCodes().join(',')); } catch (e) { }\n    return parts.join('|');\n}\n\n// ❌ УСТАРЕЛО: SURVEYSTUDIO не умеет фильтровать варианты в «Таблица: выпадающий список» (ответ поддержки).\n// Оставлено только для совместимости со старой анкетой Aesthetics RU. В новых анкетах не использовать.\nfunction filterDropdown(q, codes) {\n    if (codes.length === 0) return;\n    let isDropdownList = function (list) {\n        return list !== undefined && list.getCodes().indexOf(900) === -1 && list.count > 1;\n    };\n    try {\n        if (isDropdownList(q.answers)) { q.answers.showOnly(codes); return; }\n    } catch (e) { }\n    for (let row of q.rows.getAll()) {\n        try {\n            if (isDropdownList(row.answers)) row.answers.showOnly(codes);\n        } catch (e) { }\n    }\n}\n\n// Найти в тексте упоминания по словарю синонимов { код: ['вариант1', 'вариант2'] }.\n// Регистр, пробелы и знаки препинания не учитываются. Возвращает массив кодов.\nfunction findByAliases(text, aliases, codes) {\n    let norm = String(text).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]/g, '');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        for (let a of list) {\n            if (norm.indexOf(a) > -1) { found.push(code); break; }\n        }\n    }\n    return found;\n}\n\n// Расстояние Левенштейна: сколько букв надо вставить, удалить или заменить, чтобы из a получить b.\nfunction levenshtein(a, b) {\n    let prev = [];\n    for (let j = 0; j <= b.length; j++) prev.push(j);\n    for (let i = 1; i <= a.length; i++) {\n        let cur = [i];\n        for (let j = 1; j <= b.length; j++) {\n            let cost = a[i - 1] === b[j - 1] ? 0 : 1;\n            cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost));\n        }\n        prev = cur;\n    }\n    return prev[b.length];\n}\n\n// Нечёткий поиск марок в открытом ответе: как findByAliases, но прощает опечатки.\n// aliases: { код: ['диспорт', 'dysport'] } — варианты строчными буквами, без пробелов.\n// Регистр, ё/е, пробелы и знаки не важны; слово считается совпавшим, если отличается от варианта\n// не больше чем на 1 букву (вариант 5-7 букв) или на 2 буквы (8 и больше); короче 5 букв — только точно.\n// Слова проверяются и попарно слитно («дис порт»). Возвращает массив найденных кодов.\nfunction fuzzyFindByAliases(text, aliases, codes) {\n    let norm = String(text || '').toLowerCase().replace(/ё/g, 'е');\n    let words = norm.split(/[^a-zа-я]+/).filter(function (w) { return w.length > 0; });\n    let parts = words.slice();\n    for (let i = 0; i + 1 < words.length; i++) parts.push(words[i] + words[i + 1]);\n    let joined = words.join('');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        let hit = list.some(function (a) {\n            // короткие варианты (дисп, дсп, д-т) — только целым словом или парой слов, не кусочком текста\n            if (a.length >= 5 && joined.indexOf(a) > -1) return true;\n            let tol = a.length >= 8 ? 2 : (a.length >= 5 ? 1 : 0);\n            return parts.some(function (w) {\n                return Math.abs(w.length - a.length) <= tol && levenshtein(w, a) <= tol;\n            });\n        });\n        if (hit) found.push(code);\n    }\n    return found;\n}",
+  "MultipleChoiceExportMode": 1,
+  "ColumnCodeTemplateSeparator": "_",
+  "RowCodeTemplateSeparator": "xr",
+  "CycleTemplateSeparator": "xc",
+  "ScriptPreProcessing": "// Профили пациентов (блоки A и B) в случайном порядке\nquestions.randomizeGroups([[100, 150], [210, 250]]);",
+  "ScriptPostProcessing": "if (interview.result == InterviewResult.Overquoting) {\n    return exit(\"К сожалению, мы уже набрали достаточное число участников. Будем рады Вашему участию в других наших исследованиях!\");\n}",
+  "ScriptCSS": "/* Переносы строк (\\n) в сообщениях об ошибках */\n[data-part='alert'][data-alert='error'] {\n    white-space: pre-line;\n}",
+  "Questions": [
+    {
+      "OrderIdx": 1,
+      "Number": 1,
+      "Text": "<p>СЛУЖЕБНЫЙ: Rid (номер респондента из базы контактов)</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "Rid",
+      "ScriptBeforeShow": "if (Q.isAnswered) return answered;\nlet rid = typeof contact !== 'undefined' && contact && contact.data ? Number(contact.data['Rid']) : NaN;\nif (rid > 0) {\n    Q.openValueNum = rid;\n    return answered;\n}\nif (isTesting() || isValidation()) return skip;\nreturn exit(\"Ссылка на опрос недействительна. Пожалуйста, воспользуйтесь ссылкой из приглашения.\");",
+      "AnswerNumberFrom": 1,
+      "AnswerNumberTo": 99999
+    },
+    {
+      "OrderIdx": 2,
+      "Number": 10,
+      "Text": "<p><b>Здравствуйте, уважаемый доктор!</b></p><p>Мы представляем компанию «IQVIA». Мы проводим опросы врачей Республики Казахстан по различным темам. Сейчас мы проводим опрос, посвящённый лечению пациентов с множественной миеломой (далее ММ).</p><p>Ваши ответы и личные данные останутся строго конфиденциальными: будут сообщены только обобщённые данные после статистической обработки. Опрос займёт около 12 минут. Нам очень важно Ваше мнение, и мы будем благодарны, если Вы согласитесь ответить на вопросы.</p><p>Заранее спасибо за участие в исследовании!</p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "INTRO"
+    },
+    {
+      "OrderIdx": 3,
+      "Number": 90,
+      "Text": "<p><b>КЛИНИЧЕСКИЕ ЗАДАЧИ</b></p><p><b>Далее Вы увидите двух пациентов. Пожалуйста, внимательно прочитайте описание и выберите лечение, которое считаете оптимальным.</b></p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "CASES"
+    },
+    {
+      "OrderIdx": 4,
+      "Number": 100,
+      "Text": "<p>СЛУЖЕБНЫЙ: порядок профилей</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "ORD",
+      "ScriptBeforeShow": "Q.reset();\nQ[Q210.isAnswered ? 2 : 1].checked = true;\nreturn answered;",
+      "AnswerList": "Порядок профилей"
+    },
+    {
+      "OrderIdx": 5,
+      "Number": 110,
+      "Text": "<div style=\"border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;\"><p><b>Мужчина, 58 лет.</b> Жалобы: боли в костях, слабость.</p><ul style=\"margin:4px 0 8px 0; padding-left:22px;\"><li>ECOG 0</li><li>Hb 100 г/л</li><li>М-протеин IgG-κ 38 г/л; β2-микроглобулин 7,2 мг/л</li><li>Костный мозг: 60% плазматических клеток</li><li>Остеолитические очаги в позвоночнике и костях таза</li><li>FISH: цитогенетических аномалий высокого риска нет</li></ul><p><b>Диагноз:</b> впервые выявленная множественная миелома IgG-κ, III стадия по ISS.</p><p>Подходит для ауто-ТГСК. Лечение по поводу ММ ранее не получал.</p></div><p><b>Какое лечение Вы считаете оптимальным для этого пациента?</b></p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A1",
+      "Comment": "Считайте, что все варианты одинаково доступны: ограничений по финансированию и закупкам нет.",
+      "AnswerList": "Лечение A1"
+    },
+    {
+      "OrderIdx": 6,
+      "Number": 120,
+      "Text": "<p>Почему Вы выбрали «{Q110}»? Какие особенности этого пациента повлияли на Ваш выбор?</p>",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A2"
+    },
+    {
+      "OrderIdx": 7,
+      "Number": 130,
+      "Text": "<p>Рассматриваете ли Вы для этого пациента ещё какой-либо вариант лечения из списка?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A3",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 8,
+      "Number": 140,
+      "Text": "<p>Какой именно вариант Вы бы ещё рассмотрели?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A3x1",
+      "ScriptBeforeShow": "Q.hide(Q110.getCheckedCode());",
+      "Condition": "Q130 = 1",
+      "AnswerList": "Лечение A1"
+    },
+    {
+      "OrderIdx": 9,
+      "Number": 150,
+      "Text": "<p>Какое утверждение ближе к Вашему мнению?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "A4",
+      "Condition": "Q130 = 1",
+      "AnswerList": "Утверждение A4"
+    },
+    {
+      "OrderIdx": 10,
+      "Number": 210,
+      "Text": "<div style=\"border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;\"><p><b>Женщина, 67 лет.</b> Жалобы: боли в пояснице, слабость.</p><ul style=\"margin:4px 0 8px 0; padding-left:22px;\"><li>ECOG 1, полностью себя обслуживает</li><li>Контролируемая артериальная гипертензия, стабильная ИБС, инфаркт миокарда 5 лет назад. Нейропатии нет</li><li>Hb 96 г/л; клиренс креатинина 65 мл/мин</li><li>М-протеин IgG-κ 31 г/л; β2-микроглобулин 6,2 мг/л</li><li>Костный мозг: 45% плазматических клеток</li><li>Остеолитические очаги в поясничных позвонках и костях таза</li></ul><p><b>Диагноз:</b> впервые выявленная множественная миелома IgG-κ, III стадия по ISS.</p><p>Не подходит для ауто-ТГСК (заключение трансплантационного центра с учётом возраста и кардиологического анамнеза). Лечение по поводу ММ ранее не получала.</p></div><p><b>Какое лечение Вы считаете оптимальным для этой пациентки?</b></p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B1",
+      "Comment": "Считайте, что все варианты одинаково доступны: ограничений по финансированию и закупкам нет.",
+      "AnswerList": "Лечение B1"
+    },
+    {
+      "OrderIdx": 11,
+      "Number": 220,
+      "Text": "<p>Почему Вы выбрали «{Q210}»? Какие особенности этой пациентки повлияли на Ваш выбор?</p>",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B2"
+    },
+    {
+      "OrderIdx": 12,
+      "Number": 230,
+      "Text": "<p>Рассматриваете ли Вы для этой пациентки ещё какой-либо вариант лечения из списка?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B3",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 13,
+      "Number": 240,
+      "Text": "<p>Какой именно вариант Вы бы ещё рассмотрели?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B3x1",
+      "ScriptBeforeShow": "Q.hide(Q210.getCheckedCode());",
+      "Condition": "Q230 = 1",
+      "AnswerList": "Лечение B1"
+    },
+    {
+      "OrderIdx": 14,
+      "Number": 250,
+      "Text": "<p>Какое утверждение ближе к Вашему мнению?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "B4",
+      "Condition": "Q230 = 1",
+      "AnswerList": "Утверждение B4"
+    },
+    {
+      "OrderIdx": 15,
+      "Number": 300,
+      "Text": "<p><b>ВОПРОСЫ О ЛЕЧЕНИИ ММ</b></p><p>Пациент с впервые выявленной ММ подходит для ауто-ТГСК. Какие утверждения Вы считаете верными?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "C1",
+      "AnswerList": "Утверждения C1"
+    },
+    {
+      "OrderIdx": 16,
+      "Number": 310,
+      "Text": "<p>Пациент с впервые выявленной ММ не подходит для ауто-ТГСК. Какие утверждения Вы считаете верными?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "C2",
+      "AnswerList": "Утверждения C2"
+    },
+    {
+      "OrderIdx": 17,
+      "Number": 320,
+      "Text": "<p>Какие утверждения о подкожной форме даратумумаба Вы считаете верными?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "C3",
+      "AnswerList": "Утверждения C3"
+    },
+    {
+      "OrderIdx": 18,
+      "Number": 330,
+      "Text": "<p><b>ВЗАИМОДЕЙСТВИЕ С МЕДИЦИНСКИМИ ОТДЕЛАМИ КОМПАНИЙ</b></p><p>Визиты сотрудников медицинского отдела (медицинский советник, MSL) каких компаний по теме «множественная миелома» Вы помните за последние 3 месяца?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "C4",
+      "Comment": "Отметьте все компании, визиты сотрудников медицинского отдела которых Вы помните.",
+      "ScriptAfterAnswer": "return exitWithResult(InterviewResult.Completed, \"Спасибо за участие в исследовании!\");",
+      "AnswerList": "Компании C4"
+    }
+  ],
+  "AnswerLists": [
+    {
+      "Name": "Да/Нет",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Да",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нет",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Порядок профилей",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Профиль 1 (A) первым",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Профиль 2 (B) первым",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Лечение A1",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "D-VRd (индукция и консолидация) + ауто-ТГСК, затем поддерживающая терапия даратумумаб + леналидомид",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "D-VRd + ауто-ТГСК, затем поддерживающая терапия леналидомидом",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "VRd + ауто-ТГСК, затем поддерживающая терапия леналидомидом",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "VCD + ауто-ТГСК, затем поддерживающая терапия леналидомидом",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "D-VRd + ауто-ТГСК, без поддерживающей терапии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Утверждение A4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Я рассматриваю оба варианта, но лучшим считаю «{Q110}»",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Для этого пациента оба варианта равноценны",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Лечение B1",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Rd",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "D-VRd",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "VRd",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "MPT",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "VCD",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "DRd",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Утверждение B4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Я рассматриваю оба варианта, но лучшим считаю «{Q210}»",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Для этого пациента оба варианта равноценны",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Утверждения C1",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Вопрос о том, подходит ли пациент для ауто-ТГСК, нужно решать при постановке диагноза, до начала индукции, и сразу связываться с трансплантационным центром",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Вопрос об ауто-ТГСК лучше решать после окончания индукции, по её результату",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Индукция, ауто-ТГСК, консолидация и поддерживающая терапия — единый план, который составляют в начале лечения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Если после ауто-ТГСК достигнута МОБ-негативность, поддерживающая терапия не нужна",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Поддерживающую терапию даратумумаб + леналидомид проводят не менее 2 лет; затем даратумумаб можно отменить при стойкой МОБ-негативности",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Утверждения C2",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Возраст 70 лет и старше сам по себе означает, что пациент ослаблен",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Пациент может не подходить для ауто-ТГСК, но быть в хорошей форме и получать четырёхкомпонентную схему (квадриплет)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "До выбора интенсивности лечения нужно оценить ослабленность по шкале (например, IMWG frailty score), а не только по возрасту или ECOG",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Схему DRd продолжают до прогрессирования или неприемлемой токсичности",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "При хорошем ответе схему DRd можно отменить через 18–24 месяца",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Утверждения C3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Вводится в одной и той же дозе независимо от массы тела",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Инфузионные реакции возникают реже, чем при внутривенном введении",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Введение занимает несколько минут, что снижает нагрузку на дневной стационар и персонал",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "При массе тела более 100 кг дозу нужно увеличивать",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Преимущество подкожной формы — только в удобстве для пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Компании C4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Johnson & Johnson",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Takeda",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Bristol Myers Squibb",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Sanofi",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Amgen",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Pfizer",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Biocad",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Dr. Reddy's",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Другая компания (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Не помню таких визитов / визитов не было",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    }
+  ]
+}
