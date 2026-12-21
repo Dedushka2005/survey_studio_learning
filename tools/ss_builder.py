@@ -141,6 +141,27 @@ def cat_name(base, cat, tail=''):
     return f'{base}{CAT_SEP}{cat}{tail}'
 
 
+# ----------------------------------------------------------------- HTML текстов
+# Рамка (клинический случай / профиль пациента на экране вопроса; MAF W3 NMRL, MM, DERM, 21.12.2026)
+BOX_STYLE = 'border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;'
+UL_STYLE = 'margin:4px 0 8px 0; padding-left:22px;'
+
+
+def p(*parts):
+    """Абзацы: p('a', 'b') -> '<p>a</p><p>b</p>'."""
+    return ''.join(f'<p>{x}</p>' for x in parts)
+
+
+def ul(*items):
+    """Маркированный список вместо «•» из ТЗ."""
+    return f'<ul style="{UL_STYLE}">' + ''.join(f'<li>{x}</li>' for x in items) + '</ul>'
+
+
+def box(html):
+    """Текст в рамке."""
+    return f'<div style="{BOX_STYLE}">{html}</div>'
+
+
 def js_str(text):
     """Строка Python -> строковый литерал JavaScript."""
     return json.dumps(text, ensure_ascii=False)

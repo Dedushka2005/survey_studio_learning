@@ -15,7 +15,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
-from ss_builder import Questionnaire, CYCLE_SEP, OTHER_TXT, BLOCKING, FIXED, js_str  # noqa: E402
+from ss_builder import Questionnaire, CYCLE_SEP, OTHER_TXT, BLOCKING, FIXED, js_str, p, ul, box  # noqa: E402
 
 END_TEXT = 'Спасибо за участие в исследовании!'
 
@@ -26,22 +26,6 @@ RANDOM = {'RandomizeAnswers': True}
 OTHER_FIX = OTHER_TXT | FIXED          # «Другое (укажите)» в перемешиваемом списке
 BLOCK_FIX = BLOCKING | FIXED           # исключающий, не перемешивается
 
-# Рамка профиля пациента (как в MAF W3 NMRL)
-BOX = ('<div style="border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;">'
-       '{}</div>')
-UL = '<ul style="margin:4px 0 8px 0; padding-left:22px;">{}</ul>'
-
-
-def p(*parts):
-    return ''.join(f'<p>{x}</p>' for x in parts)
-
-
-def ul(*items):
-    return UL.format(''.join(f'<li>{x}</li>' for x in items))
-
-
-def box(html):
-    return BOX.format(html)
 
 
 AVAILABLE = 'Считайте, что все варианты одинаково доступны: ограничений по финансированию и закупкам нет.'

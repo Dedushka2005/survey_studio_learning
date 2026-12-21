@@ -14,7 +14,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
-from ss_builder import Questionnaire, CYCLE_SEP, OTHER_TXT, BLOCKING, FIXED, SWAP_TABLE, js_str  # noqa: E402
+from ss_builder import Questionnaire, CYCLE_SEP, OTHER_TXT, BLOCKING, FIXED, SWAP_TABLE, js_str, p, ul, box  # noqa: E402
 
 END_TEXT = 'Спасибо за участие в исследовании!'
 
@@ -25,22 +25,6 @@ RANDOM = {'RandomizeAnswers': True}
 OTHER_FIX = OTHER_TXT | FIXED          # «Другое (укажите)» в перемешиваемом списке
 BLOCK_FIX = BLOCKING | FIXED           # исключающий, не перемешивается
 
-# Рамка клинического случая
-BOX = ('<div style="border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;">'
-       '{}</div>')
-UL = '<ul style="margin:4px 0 8px 0; padding-left:22px;">{}</ul>'
-
-
-def p(*parts):
-    return ''.join(f'<p>{x}</p>' for x in parts)
-
-
-def ul(*items):
-    return UL.format(''.join(f'<li>{x}</li>' for x in items))
-
-
-def box(html):
-    return BOX.format(html)
 
 
 AVAILABLE = 'Считайте, что все варианты одинаково доступны: ограничений по финансированию и закупкам нет.'
@@ -105,7 +89,7 @@ q(A3x1, 'SingleChoice', p('Какой именно вариант Вы бы ещ
 q(A4, 'SingleChoice', p('Какое утверждение ближе к Вашему мнению?'), name='A4', Condition=f'Q{A3} = 1',
   AnswerList=alist('Утверждение A4', {
       1: f'Я рассматриваю оба варианта, но лучшим считаю «<b>{{Q{A1}}}</b>»',
-      2: 'Для этого пациента оба варианта равноценны'}))
+      2: 'Для этой пациентки оба варианта равноценны'}))
 
 q(A5, 'MultipleChoice', p('Пациентке назначают амивантамаб + лазертиниб. Что, по Вашему мнению, нужно сделать '
                           'с самого начала лечения?'),
@@ -152,7 +136,7 @@ q(B3x1, 'SingleChoice', p('Какой именно вариант Вы бы ещ
 q(B4, 'SingleChoice', p('Какое утверждение ближе к Вашему мнению?'), name='B4', Condition=f'Q{B3} = 1',
   AnswerList=alist('Утверждение B4', {
       1: f'Я рассматриваю оба варианта, но лучшим считаю «<b>{{Q{B1}}}</b>»',
-      2: 'Для этого пациента оба варианта равноценны'}))
+      2: 'Для этой пациентки оба варианта равноценны'}))
 
 # ============================================================================ блок C
 C1, C2, C3, C4 = 300, 310, 320, 330

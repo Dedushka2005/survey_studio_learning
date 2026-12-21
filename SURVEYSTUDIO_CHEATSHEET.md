@@ -173,7 +173,8 @@ questions.repeatIfNot(2, 3, 1);   // для невыбранных
   `Q.reset(); Q[Q<B1>.isAnswered ? 2 : 1].checked = true; return answered;` (1 — A первым, 2 — B первым).
   ⚠️ Не проверено в системе.
 - **Текст в рамке** (клинический случай на одном экране с вопросом, MAF W3 NMRL 21.12.2026): в тексте вопроса
-  `<div style="border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;">…</div>`, списки —
+  `<div style="border:1px solid #8a8a8a; border-radius:6px; padding:0 14px; margin:10px 0;">…</div>` (в `ss_builder`:
+  `box(html)`, `ul(*пункты)`, `p(*абзацы)` — с 21.12.2026, MAF NMRL/MM/DERM), списки —
   `<ul><li>`, а не «•» (просьба пользователя). Вопрос после рамки — жирным, как в ТЗ. ⚠️ Вид в системе и на
   телефоне не проверен.
 - **Раскрывающийся блок** («Если хотите посмотреть профиль Препарата X ещё раз, нажмите здесь» → открывается
