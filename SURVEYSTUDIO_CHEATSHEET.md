@@ -714,8 +714,9 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
 
 - ❌ **Текст `error(…)` — без HTML**: `<br>` в сообщении ошибки система показывает как есть, `\n` склеивает в одну
   строку (Migraine D2/D3, тест 15.12.2026). ✅ Переносы `\n` — через CSS анкеты (Скрипты → CSS, `qnr.css`):
-  `[data-part='alert'][data-alert='error'] { white-space: pre-line; }` — **без пробела** между атрибутами (оба на одном
-  элементе); вариант из kb/cawi_3014 с пробелом не сработал. В CAPI CSS не работает. **Во всех новых анкетах** —
+  `[data-part='alert'] [data-alert='error'], [data-part='alert'][data-alert='error'] { white-space: pre-line; }` —
+  **оба селектора** (с пробелом, как в kb/cawi_3014, и без); с одним переносы не работали (пользователь, 21.12.2026;
+  в Migraine в поле — пара, работает). В CAPI CSS не работает. **Во всех новых анкетах** —
   ставит `ss_builder` сам (`ERROR_CSS`, анкеты с `cycle_sep`).
 ✅ — подтверждено в системе, ⚠️ — сделано, но ещё не проверено.
 
