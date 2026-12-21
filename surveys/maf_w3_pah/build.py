@@ -1,4 +1,4 @@
-"""Анкета «MAF_W3_RAH» — лёгочная артериальная гипертензия (ЛАГ, PAH), врачи Республики Казахстан (IQVIA, ТЗ «Анкета_PAH_KZ_2027_v9_1»).
+"""Анкета «MAF_W3_PAH» — лёгочная артериальная гипертензия (ЛАГ, PAH), врачи Республики Казахстан (IQVIA, ТЗ «Анкета_PAH_KZ_2027_v9_1»).
 
 Правила — как в MAF W3 NMRL, MAF_W3_MM, MAF_W3_DERM, MAF_W3_RHEUM, MAF_W3_IBD: блоки «ДЛЯ АНАЛИЗА» и карта SI не входят; клинический случай — в рамке
 на одном экране с A1 (блока B в ТЗ нет); «•» -> <ul>; вопрос после рамки — жирным; подстановки — жирным;
@@ -7,7 +7,7 @@ A3x1 — список A1 без выбранного, кроме «Другое�
 Нумерация: 1 Rid; 10 приветствие; 100… блок A (A1–A4); 300… блок C (C1–C6).
 Имена — как в ТЗ, «A3_1» -> «A3x1» (шпаргалка, раздел 8). Коды ответов — как в ТЗ.
 
-Запуск:  python3 surveys/maf_w3_rah/build.py
+Запуск:  python3 surveys/maf_w3_pah/build.py
 """
 import os
 import sys
@@ -18,7 +18,7 @@ from ss_builder import Questionnaire, CYCLE_SEP, OTHER_TXT, BLOCKING, FIXED, js_
 
 END_TEXT = 'Спасибо за участие в исследовании!'
 
-qnr = Questionnaire('MAF_W3_RAH', cycle_sep=CYCLE_SEP)
+qnr = Questionnaire('MAF_W3_PAH', cycle_sep=CYCLE_SEP)
 q, alist = qnr.q, qnr.alist
 
 RANDOM = {'RandomizeAnswers': True}
