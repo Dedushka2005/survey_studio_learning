@@ -74,7 +74,7 @@ def profile_block(L, base, case_html, question, patient, answers, other_code):
     lst = alist(f'Лечение {L}1', {**answers, other_code: 'Другое (укажите)'}, {other_code: OTHER_FIX})
     q(n1, 'SingleChoice', case_html + p(f'<b>{question}</b>'), name=f'{L}1', comment=AVAILABLE, flags=RANDOM,
       AnswerList=lst)
-    q(n2, 'Text', p(f'Почему Вы выбрали «{{Q{n1}}}»? Какие особенности {patient} повлияли на Ваш выбор?'),
+    q(n2, 'Text', p(f'Почему Вы выбрали «<b>{{Q{n1}}}</b>»? Какие особенности {patient} повлияли на Ваш выбор?'),
       name=f'{L}2')
     q(n3, 'SingleChoice', p(f'Рассматриваете ли Вы для {patient} ещё какой-либо вариант лечения из списка?'),
       name=f'{L}3', AnswerList=YES_NO)
@@ -85,8 +85,8 @@ def profile_block(L, base, case_html, question, patient, answers, other_code):
       before=f'Q.showAll();\nif (Q{n1}.getCheckedCode() != {other_code}) {{\n    Q.hide(Q{n1}.getCheckedCode());\n}}')
     q(n4, 'SingleChoice', p('Какое утверждение ближе к Вашему мнению?'), name=f'{L}4', Condition=f'Q{n3} = 1',
       AnswerList=alist(f'Утверждение {L}4', {
-          1: f'Я рассматриваю оба варианта, но лучшим считаю «{{Q{n1}}}»',
-          2: 'Для этого пациента оба варианта равноценны'}))   # «этого пациента» — и в B4, как в ТЗ
+          1: f'Я рассматриваю оба варианта, но лучшим считаю «<b>{{Q{n1}}}</b>»',
+          2: f'Для {patient} оба варианта равноценны'}))   # B4 — «этой пациентки» (пользователь, 21.12.2026)
     return n1, n4
 
 
