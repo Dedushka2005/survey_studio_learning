@@ -14,7 +14,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
-from ss_builder import Questionnaire, CYCLE_SEP, OTHER_TXT, BLOCKING, FIXED, js_str  # noqa: E402
+from ss_builder import Questionnaire, CYCLE_SEP, OTHER_TXT, BLOCKING, FIXED, SWAP_TABLE, js_str  # noqa: E402
 
 END_TEXT = 'Спасибо за участие в исследовании!'
 
@@ -183,11 +183,11 @@ q(C2, 'MultipleChoice', p('Какие утверждения о подкожно
       6: 'Затрудняюсь ответить'}, {6: BLOCK_FIX}))
 
 # ТЗ: строки — утверждения, столбцы — препараты, «один ответ в каждом столбце».
-# В системе один ответ — в строке, поэтому таблица транспонирована: строки — препараты (код = столбец ТЗ),
-# столбцы — утверждения (код = строка ТЗ). Без ротации.
+# В системе один ответ — в строке, поэтому в данных строки — препараты (код = столбец ТЗ), столбцы — утверждения
+# (код = строка ТЗ), а на экране «Перевернуть таблицу» (SWAP_TABLE) — как в ТЗ (пользователь, 21.12.2026). Без ротации.
 q(C3, 'Table_SingleChoice', p('Как Вы оцениваете безопасность каждого препарата? Для каждого препарата выберите '
                               'одно утверждение.'),
-  name='C3',
+  name='C3', flags=SWAP_TABLE,
   RowList=alist('Препараты C3', {1: 'Осимертиниб', 2: 'Афатиниб', 3: 'Амивантамаб',
                                  4: 'Датопотамаб дерукстекан', 5: 'Бевацизумаб'}),
   AnswerList=alist('Безопасность C3', {
@@ -203,7 +203,7 @@ q(C4, 'MultipleChoice', p('<b>ВЗАИМОДЕЙСТВИЕ С МЕДИЦИНСК
   name='C4', comment='Отметьте все компании, визиты сотрудников медицинского отдела которых Вы помните.',
   flags=RANDOM,
   AnswerList=alist('Компании C4', {
-      1: 'Johnson &amp; Johnson', 2: 'AstraZeneca', 3: 'Roche', 4: 'MSD', 5: 'Bristol Myers Squibb', 6: 'Pfizer',
+      1: 'Johnson & Johnson', 2: 'AstraZeneca', 3: 'Roche', 4: 'MSD', 5: 'Bristol Myers Squibb', 6: 'Pfizer',
       7: 'Novartis', 8: 'Takeda', 9: 'Boehringer Ingelheim', 10: 'Eli Lilly', 11: 'Biocad',
       12: 'Другая компания (укажите)',
       13: 'Не помню таких визитов / визитов не было'}, {12: OTHER_FIX, 13: BLOCK_FIX}),

@@ -51,6 +51,7 @@ BLOCKING = {'Blocking': True}                         # исключающий (
 FIXED = {'DisableReordering': True}                   # не перемешивать
 NO_LOOP = {'DisableRepeat': True}                     # не использовать в циклах
 OPT_ROW = {'CustomRowValidation': True}               # строка таблицы необязательна
+SWAP_TABLE = {'SwapRowsAndColumns': True}             # «Перевернуть таблицу» (Опции): строки <-> столбцы на экране
 OTHER_ROW = {'OpenValueTxt': True, 'AllowEmptyOpenValue': True, 'DisableReordering': True}
 # строка «Другое (укажите)» в таблице с выбором: необязательная, с текстом, не перемешивается;
 # в вопросе после ответа (save() проверяет): один ответ — 'return otherChoiceRow(Q, 96);',

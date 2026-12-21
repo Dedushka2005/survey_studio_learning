@@ -194,7 +194,9 @@
       "Number": 320,
       "Text": "<p>Как Вы оцениваете безопасность каждого препарата? Для каждого препарата выберите одно утверждение.</p>",
       "QuestionType": "Table_SingleChoice",
-      "ExportedQuestionFlags": {},
+      "ExportedQuestionFlags": {
+        "SwapRowsAndColumns": true
+      },
       "ExportedSurveyFlags": {},
       "OutputColumnTemplate": "C3",
       "RowList": "Препараты C3",
@@ -562,7 +564,7 @@
         {
           "OrderIdx": 1,
           "Code": 1,
-          "Text": "Johnson &amp; Johnson",
+          "Text": "Johnson & Johnson",
           "ExportedFlags": {}
         },
         {
