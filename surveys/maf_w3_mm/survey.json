@@ -102,7 +102,7 @@
       },
       "ExportedSurveyFlags": {},
       "OutputColumnTemplate": "A3x1",
-      "ScriptBeforeShow": "Q.hide(Q110.getCheckedCode());",
+      "ScriptBeforeShow": "Q.showAll();\nif (Q110.getCheckedCode() != 6) {\n    Q.hide(Q110.getCheckedCode());\n}",
       "Condition": "Q130 = 1",
       "AnswerList": "Лечение A1"
     },
@@ -159,7 +159,7 @@
       },
       "ExportedSurveyFlags": {},
       "OutputColumnTemplate": "B3x1",
-      "ScriptBeforeShow": "Q.hide(Q210.getCheckedCode());",
+      "ScriptBeforeShow": "Q.showAll();\nif (Q210.getCheckedCode() != 7) {\n    Q.hide(Q210.getCheckedCode());\n}",
       "Condition": "Q230 = 1",
       "AnswerList": "Лечение B1"
     },

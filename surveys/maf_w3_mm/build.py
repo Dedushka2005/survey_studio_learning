@@ -78,9 +78,11 @@ def profile_block(L, base, case_html, question, patient, answers, other_code):
       name=f'{L}2')
     q(n3, 'SingleChoice', p(f'Рассматриваете ли Вы для {patient} ещё какой-либо вариант лечения из списка?'),
       name=f'{L}3', AnswerList=YES_NO)
-    # Список из L1, кроме выбранного; порядок случайный, как в L1 (решение пользователя по NMRL, 21.12.2026)
+    # Список из L1, кроме выбранного; порядок случайный, как в L1 (решение пользователя по NMRL, 21.12.2026).
+    # «Другое» не скрываем: второй вариант «другого» может быть иным (правка пользователя в системе, 21.12.2026)
     q(n3x1, 'SingleChoice', p('Какой именно вариант Вы бы ещё рассмотрели?'), name=f'{L}3x1', flags=RANDOM,
-      Condition=f'Q{n3} = 1', AnswerList=lst, before=f'Q.hide(Q{n1}.getCheckedCode());')
+      Condition=f'Q{n3} = 1', AnswerList=lst,
+      before=f'Q.showAll();\nif (Q{n1}.getCheckedCode() != {other_code}) {{\n    Q.hide(Q{n1}.getCheckedCode());\n}}')
     q(n4, 'SingleChoice', p('Какое утверждение ближе к Вашему мнению?'), name=f'{L}4', Condition=f'Q{n3} = 1',
       AnswerList=alist(f'Утверждение {L}4', {
           1: f'Я рассматриваю оба варианта, но лучшим считаю «{{Q{n1}}}»',
