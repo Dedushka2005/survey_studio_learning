@@ -17,7 +17,8 @@ import sys
 # Поля, которые система выгружает со значениями по умолчанию, а сборщик не пишет
 # (ImageAlignment, *TemplateSeparator, MultipleChoiceExportMode — в формате выгрузки с 30.10.2026)
 NOISE = ('AllowedAttachmentsType', 'AnswersSumControlMode', 'ButtonStartPlacement', 'DisplayMode',
-         'ImageSize', 'Placement', 'ImageAlignment', 'TemplateSeparator', 'MultipleChoiceExportMode')
+         'ImageSize', 'Placement', 'ImageAlignment', 'TemplateSeparator', 'MultipleChoiceExportMode',
+         'PhoneScreenOrientation')   # с формата 2.6 (выгрузка MAF W3 NMRL, 21.12.2026)
 EMPTY = (False, None, '', 'None', 'Default', 0)
 
 
