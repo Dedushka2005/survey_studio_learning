@@ -455,7 +455,7 @@ alist('Окна B1', {**{c: f'Продукт {c}' for c in range(1, 6)}, 6: 'З�
 for b in 'ABC':
     n, cond, T = BASE[b], a2_gt0(ROW[b]), B_TEXT[b]
     b1, b3, b4, b5, b6, b7 = n + 10, n + 30, n + 40, n + 50, n + 60, n + 70
-    other = {c: f'<b>{{Q{b4}.{c}T}}</b>' for c in (91, 92, 93)}
+    other = {c: f'{{Q{b4}.{c}T}}' for c in (91, 92, 93)}   # в списке марок — не жирным
 
     # B1: 5 окон, первое окно = первое упоминание
     q(b1, 'MultipleChoice', p(f'B1{b}. {T[1]}'), name=f'QB1{b}', Condition=cond,
