@@ -132,6 +132,20 @@ function resetRowMarks(q) {
     for (let row of q.rows.getVisible()) rewrapText(row, t => t);
 }
 
+// Числовая таблица, у строк которой разные границы (AnswerNumberFrom/To — одни на всю таблицу): проверка после ответа.
+// ranges — {код строки: [мин, макс, 'единица']}; первая строка вне границ — красным и ошибка. Скрытые строки не проверяем.
+//   return requireRowRanges(Q, {2: [1, 365, 'дней'], 3: [1, 20, 'приёмов в сутки']});
+function requireRowRanges(q, ranges) {
+    resetRowMarks(q);
+    for (let row of q.rows.getVisible()) {
+        let r = ranges[row.code];
+        if (!r) continue;
+        let v = row.answer.openValueNum;
+        if (v < r[0] || v > r[1]) return rowError(q, row.code, 'Укажите число ' + r[2] + ' от ' + r[0] + ' до ' + r[1] + '.');
+    }
+    return ok;
+}
+
 // ---- Многоязычные анкеты ----
 // Присвоить .text в многоязычной анкете нельзя («Unable to edit text in a multilingual survey»):
 // текст меняется отдельно для каждого языка через textLocalizations. Для такой анкеты в «Функциях»

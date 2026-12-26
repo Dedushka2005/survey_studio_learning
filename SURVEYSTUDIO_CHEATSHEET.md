@@ -616,6 +616,10 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
 - **Прогон логики без системы:** `surveys/nut_nua/test_logic.js` — мини-эмулятор API на Node (скрипты «Подготовка»,
   «Перед показом», «После ответа», условия вида `Q220(row = 1 and valueNum > 0)`), адресные сценарии + случайные
   респонденты. Ловит ошибки логики и несуществующие коды; поведение самой системы он не подтверждает.
+  Для новых анкет — общий эмулятор `tools/ss_emulator.js` (плюс циклы `questions.repeat`), образец теста —
+  `surveys/nut_onc/test_logic.js`.
+- **Разные границы у строк числовой таблицы** (дни / приёмы / мл на одном экране): `AnswerNumberFrom/To` — одни на
+  таблицу, поэтому `return requireRowRanges(Q, {2: [1, 365, 'дней'], …});` (`ss_lib.js`; Nut_Onc A2–A4, ⚠️ не проверено).
 - ✅ **Автоответ в «Ранжировании»** (Nut_NUa, D4, тест 26.12.2026): показана одна компания →
   `return autoAnswerIfSingle(Q);` (`checked = true`) ставит ей ранг 1.
 - ⚠️ Не проверено (Nut_NUa): `Q.columns.randomize()` в Подготовке.

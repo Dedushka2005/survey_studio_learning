@@ -1,0 +1,2518 @@
+{
+  "Magic": "SS2EQN",
+  "Version": "2.4",
+  "Name": "Nut_Onc",
+  "ExportedQuestionnaireFlags": {
+    "AddSubstitutionsToTemplates": true,
+    "RunInNewService": true
+  },
+  "ExportedSurveyFlags": {
+    "HideQuestionNumbers": false,
+    "HideAnswerCodes": true
+  },
+  "ScriptGlobalFunctions": "// ============================================================================\n// Общая библиотека функций для анкет SURVEYSTUDIO\n// Вставляется в раздел «Функции» анкеты генератором (tools/ss_builder.py).\n// Тексты \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\" и \"Благодарим вас за уделенное время! До свидания.\" подставляются при сборке.\n// ============================================================================\n\n// Скринаут с результатом «Скрининг» (не подходит по критериям отбора).\n// Использование в скрипте после ответа: if (Q.isChecked(3)) return screenOut();\nfunction screenOut() {\n    return exitWithResult(InterviewResult.Screening, \"Благодарим вас за уделенное время! К сожалению, по условиям исследования вы не можете принять в нем участие.\");\n}\n\n// Отказ от участия с результатом «Завершено».\nfunction refuseOut() {\n    return exitWithResult(InterviewResult.Exited, \"Благодарим вас за уделенное время! До свидания.\");\n}\n\n// Число в строке табличного числового вопроса (0, если строка скрыта или пуста).\nfunction numRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return 0;\n    let v = row.answer.openValueNum;\n    return v === undefined ? 0 : v;\n}\n\n// Сумма чисел во всех видимых строках табличного числового вопроса.\nfunction sumRows(q) {\n    let total = 0;\n    for (let code of q.rows.getCodes()) total += numRow(q, code);\n    return total;\n}\n\n// Показать только строки, для кодов которых predicate(code) вернул true.\n// Пример: showRowsWhere(Q, function (code) { return numRow(Q10, code) > 0; });\nfunction showRowsWhere(q, predicate) {\n    q.rows.hideAll();\n    for (let code of q.rows.getCodes()) {\n        if (predicate(code)) q.rows.show(code);\n    }\n}\n\n// Показать только варианты ответа, для кодов которых predicate(code) вернул true.\nfunction showAnswersWhere(q, predicate) {\n    q.answers.hideAll();\n    for (let code of q.answers.getCodes()) {\n        if (predicate(code)) q.answers.show(code);\n    }\n}\n\n// Строка «Другое» числовой таблицы: если указано число > 0 — требовать уточнение текста,\n// если вписан текст — требовать число. Строку можно сделать необязательной флагом CustomRowValidation.\n// Использование в скрипте после ответа: return requireRowText(Q, 98);\nfunction requireRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let v = row.answer.openValueNum;\n    if (v !== undefined && v > 0 && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    if (row.openValueTxt && v === undefined) {\n        return error('Пожалуйста, укажите значение для варианта «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// Подставить текст «Другое» из строки вопроса src в текст строки вопроса dst.\nfunction copyOtherText(src, dst, code) {\n    if (dst.rows[code] === undefined || src.rows[code] === undefined) return;\n    let txt = src.rows[code].openValueTxt;\n    setTexts(dst.rows[code], {ru: txt ? 'Другое: ' + txt : 'Другое', en: txt ? 'Other: ' + txt : 'Other'});\n}\n\n// Текст выбранных ответов через запятую (для «другого» — вписанный текст).\nfunction checkedText(q) {\n    let parts = [];\n    for (let a of q.getChecked()) {\n        parts.push(a.settings.openValueTxt && a.openValueTxt ? a.openValueTxt : a.plainText);\n    }\n    return parts.join(', ');\n}\n\n// ---------------------------------------------------------------------------\n// Автоответ, если после фильтра остался один вариант (приём из анкеты пользователя)\n// Использовать только там, где единственный вариант — логически вынужденный ответ\n// («чаще всего» из одного регулярно назначаемого, ранжирование одной компании и т.п.).\n// ---------------------------------------------------------------------------\n\n// Вопрос с выбором: один видимый вариант — отметить и не показывать; ни одного — пропустить.\n// Использование в скрипте перед показом:\n//   Q.showOnly(Q23.getCheckedCodes());\n//   return autoAnswerIfSingle(Q);\nfunction autoAnswerIfSingle(q) {\n    let codes = q.answers.getVisibleCodes();\n    if (codes.length === 1) {\n        q[codes[0]].checked = true;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Числовая таблица (доли, сумма = total): одна видимая строка — вписать total и не показывать.\n// Использование: showRowsWhere(Q, …); return autoFillIfSingle(Q, 100);\nfunction autoFillIfSingle(q, total) {\n    let codes = q.rows.getVisibleCodes();\n    if (codes.length === 1) {\n        q.rows[codes[0]].answer.openValueNum = total;\n        return answered;\n    }\n    return codes.length > 0 ? ok : skip;\n}\n\n// Проверка суммы видимых строк числовой таблицы (скрипт после ответа).\n// Использование: return requireSum(Q, 100);  или  return requireSum(Q, Q16.openValueInt);\nfunction requireSum(q, target) {\n    let total = +sumRows(q).toFixed(2);\n    if (total !== target) {\n        return error('Сумма значений должна быть равна ' + target + '. Сейчас: ' + total + '.');\n    }\n    return ok;\n}\n\n// Выделить строку таблицы красным и вернуть ошибку (скрипт после ответа).\n// Перед проверками вызвать resetRowMarks(Q), чтобы снять старые выделения.\n//   resetRowMarks(Q);\n//   if (…) return rowError(Q, code, 'Ранее вы сказали, что …');\nfunction rowError(q, code, message) {\n    rewrapText(q.rows[code], t => '<font color=\"red\"><b>' + t + '</b></font>');\n    return error(message);\n}\n\nfunction resetRowMarks(q) {\n    for (let row of q.rows.getVisible()) rewrapText(row, t => t);\n}\n\n// Числовая таблица, у строк которой разные границы (AnswerNumberFrom/To — одни на всю таблицу): проверка после ответа.\n// ranges — {код строки: [мин, макс, 'единица']}; первая строка вне границ — красным и ошибка. Скрытые строки не проверяем.\n//   return requireRowRanges(Q, {2: [1, 365, 'дней'], 3: [1, 20, 'приёмов в сутки']});\nfunction requireRowRanges(q, ranges) {\n    resetRowMarks(q);\n    for (let row of q.rows.getVisible()) {\n        let r = ranges[row.code];\n        if (!r) continue;\n        let v = row.answer.openValueNum;\n        if (v < r[0] || v > r[1]) return rowError(q, row.code, 'Укажите число ' + r[2] + ' от ' + r[0] + ' до ' + r[1] + '.');\n    }\n    return ok;\n}\n\n// ---- Многоязычные анкеты ----\n// Присвоить .text в многоязычной анкете нельзя («Unable to edit text in a multilingual survey»):\n// текст меняется отдельно для каждого языка через textLocalizations. Для такой анкеты в «Функциях»\n// объявить список языков:  const LANGS = [Language.ru, Language.en];\n// Без LANGS функции ниже работают как в обычной анкете (через .text).\n\n// Изменить текст вопроса/ответа/строки/колонки: f(старый текст) -> новый, для каждого языка.\n//   editText(Q.rows[5], t => '<b>' + t + '</b>');\nfunction editText(obj, f) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = f(String(obj.text));\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = f(String(obj.textLocalizations[L]));\n}\n\n// Задать текст явно для каждого языка: setTexts(Q[99], {ru: 'Ни один из перечисленных', en: 'None of the above'})\nfunction setTexts(obj, texts) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = texts.ru;\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = texts[L];\n}\n\n// Заменить текст на wrap(текст без разметки) — для подсветки строк (rowError / resetRowMarks).\nfunction rewrapText(obj, wrap) {\n    if (typeof LANGS === 'undefined') {\n        obj.text = wrap(obj.plainText);\n        return;\n    }\n    for (let L of LANGS) obj.textLocalizations[L] = wrap(stripTags(obj.textLocalizations[L]));\n}\n\nfunction stripTags(s) {\n    return String(s).replace(/<[^>]*>/g, '');\n}\n\n// Текст на языке респондента (для error(), переменных подстановки): tr({ru: 'Ошибка', en: 'Error'})\nfunction tr(texts) {\n    let lang = String(getCurrentLanguage());\n    return texts[lang] !== undefined ? texts[lang] : texts.ru;\n}\n\n// Строка «Другое» таблицы с НЕСКОЛЬКИМИ ответами (галочку респондент снимает сам):\n// вписан текст — нужен ответ в строке; есть ответ — нужен текст.\n// Для таблицы с ОДНИМ ответом — otherChoiceRow() (там радиокнопку без текста иначе не снять).\nfunction requireChoiceRowText(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    let answered = row.getCheckedCodes().length > 0;\n    if (row.openValueTxt && !answered) {\n        return error('Пожалуйста, дайте ответ в строке «' + row.plainText + '»');\n    }\n    if (answered && !row.openValueTxt) {\n        return error('Пожалуйста, уточните вариант «' + row.plainText + '»');\n    }\n    return ok;\n}\n\n// ✅ СТАНДАРТ для строки «Другое (укажите)» в таблице с ОДНИМ ответом (HCP Q8, проверено 12.10.2026).\n// В таблице с несколькими ответами — requireChoiceRowText().\n// Снять радиокнопку в таблице респондент не может (скриптом в браузере тоже нельзя), поэтому снимаем на сервере:\n// вписан текст без ответа — ошибка; ответ без текста — один раз предупреждаем,\n// при повторном «Далее» с тем же ответом снимаем отметки строки.\n// Использование в скрипте после ответа: return otherChoiceRow(Q, 96);\n// Если в вопросе есть и другие проверки — их раньше, а otherChoiceRow последней строкой (return otherChoiceRow(…)).\n// Строка — флаги OTHER_CHOICE_ROW из ss_builder (необязательная, с текстом, не перемешивается).\nfunction otherChoiceRow(q, code) {\n    let row = q.rows[code];\n    if (row === undefined || !row.visible) return ok;\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'otherRow_' + q.number + '_' + code;\n    let checked = row.getCheckedCodes();\n    if (row.openValueTxt) {\n        V[key] = '';\n        if (checked.length === 0) return error('Пожалуйста, дайте ответ в строке «Другое»');\n        return ok;\n    }\n    if (checked.length === 0) { V[key] = ''; return ok; }\n    if (V[key] !== checked.join(',')) {\n        V[key] = checked.join(',');\n        return error('Вы не вписали свой вариант в строке «Другое». '\n            + 'Если нажмете «Далее», ответ в этой строке будет удален.');\n    }\n    V[key] = '';\n    for (let c of checked) row[c].checked = false;\n    return ok;\n}\n\n// Число в открытом поле варианта ответа (OpenValueNum) в пределах min–max: у варианта своих границ нет,\n// AnswerNumberFrom/To — одни на весь вопрос. Возвращает текст ошибки или '' (вариант не выбран / число в порядке).\n// Использование в скрипте после ответа (месяцы 0–12, годы 1–возраст):\n//   let msg = openNumRangeMsg(Q, 1, 0, 12, 'месяцев') || openNumRangeMsg(Q, 2, 1, age, 'лет');\n//   if (msg) return error(msg);\nfunction openNumRangeMsg(q, code, min, max, what) {\n    if (!q.isChecked(code)) return '';\n    let v = q[code].openValueNum;\n    if (v === undefined || v === null || isNaN(v) || v < min || v > max) {\n        return 'Укажите число ' + what + ' от ' + min + ' до ' + max + '.';\n    }\n    return '';\n}\n\n// Нестрогая проверка: при первом «Далее» показать предупреждение, при повторном нажатии\n// с теми же ответами — пропустить. Если ответ изменили и условие снова выполняется — предупредить снова.\n// Использование в скрипте после ответа:\n//   return softWarning(Q, Q.rows.getVisible().some(r => r.answer.openValueNum > 12),\n//                      'Вы указали больше 12. Проверьте, пожалуйста, верно ли указано число.');\nfunction softWarning(q, condition, message) {\n    if (isPostProcessing() || isValidation()) return ok;\n    let key = 'softWarning_' + q.number;\n    if (!condition) { V[key] = ''; return ok; }\n    let signature = answerSignature(q);\n    if (V[key] === signature) return ok;\n    V[key] = signature;\n    return error(message);\n}\n\n// Строка-«слепок» ответа на вопрос (для softWarning): числа/тексты строк, открытые значения, коды.\nfunction answerSignature(q) {\n    let parts = [];\n    try {\n        for (let row of q.rows.getVisible()) {\n            parts.push(row.code + ':' + row.answer.openValueNum + ':' + row.answer.openValueTxt + ':' + row.openValueTxt);\n        }\n    } catch (e) { }\n    try { parts.push(String(q.openValueNum) + ':' + String(q.openValueTxt)); } catch (e) { }\n    try { parts.push(q.getCheckedCodes().join(',')); } catch (e) { }\n    return parts.join('|');\n}\n\n// ❌ УСТАРЕЛО: SURVEYSTUDIO не умеет фильтровать варианты в «Таблица: выпадающий список» (ответ поддержки).\n// Оставлено только для совместимости со старой анкетой Aesthetics RU. В новых анкетах не использовать.\nfunction filterDropdown(q, codes) {\n    if (codes.length === 0) return;\n    let isDropdownList = function (list) {\n        return list !== undefined && list.getCodes().indexOf(900) === -1 && list.count > 1;\n    };\n    try {\n        if (isDropdownList(q.answers)) { q.answers.showOnly(codes); return; }\n    } catch (e) { }\n    for (let row of q.rows.getAll()) {\n        try {\n            if (isDropdownList(row.answers)) row.answers.showOnly(codes);\n        } catch (e) { }\n    }\n}\n\n// Найти в тексте упоминания по словарю синонимов { код: ['вариант1', 'вариант2'] }.\n// Регистр, пробелы и знаки препинания не учитываются. Возвращает массив кодов.\nfunction findByAliases(text, aliases, codes) {\n    let norm = String(text).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]/g, '');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        for (let a of list) {\n            if (norm.indexOf(a) > -1) { found.push(code); break; }\n        }\n    }\n    return found;\n}\n\n// Расстояние Левенштейна: сколько букв надо вставить, удалить или заменить, чтобы из a получить b.\nfunction levenshtein(a, b) {\n    let prev = [];\n    for (let j = 0; j <= b.length; j++) prev.push(j);\n    for (let i = 1; i <= a.length; i++) {\n        let cur = [i];\n        for (let j = 1; j <= b.length; j++) {\n            let cost = a[i - 1] === b[j - 1] ? 0 : 1;\n            cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost));\n        }\n        prev = cur;\n    }\n    return prev[b.length];\n}\n\n// Нечёткий поиск марок в открытом ответе: как findByAliases, но прощает опечатки.\n// aliases: { код: ['диспорт', 'dysport'] } — варианты строчными буквами, без пробелов.\n// Регистр, ё/е, пробелы и знаки не важны; слово считается совпавшим, если отличается от варианта\n// не больше чем на 1 букву (вариант 5-7 букв) или на 2 буквы (8 и больше); короче 5 букв — только точно.\n// Слова проверяются и попарно слитно («дис порт»). Возвращает массив найденных кодов.\nfunction fuzzyFindByAliases(text, aliases, codes) {\n    let norm = String(text || '').toLowerCase().replace(/ё/g, 'е');\n    let words = norm.split(/[^a-zа-я]+/).filter(function (w) { return w.length > 0; });\n    let parts = words.slice();\n    for (let i = 0; i + 1 < words.length; i++) parts.push(words[i] + words[i + 1]);\n    let joined = words.join('');\n    let found = [];\n    for (let code of codes) {\n        let list = aliases[code] || [];\n        let hit = list.some(function (a) {\n            // короткие варианты (дисп, дсп, д-т) — только целым словом или парой слов, не кусочком текста\n            if (a.length >= 5 && joined.indexOf(a) > -1) return true;\n            let tol = a.length >= 8 ? 2 : (a.length >= 5 ? 1 : 0);\n            return parts.some(function (w) {\n                return Math.abs(w.length - a.length) <= tol && levenshtein(w, a) <= tol;\n            });\n        });\n        if (hit) found.push(code);\n    }\n    return found;\n}",
+  "MultipleChoiceExportMode": 1,
+  "ColumnCodeTemplateSeparator": "_",
+  "RowCodeTemplateSeparator": "xr",
+  "CycleTemplateSeparator": "xc",
+  "ScriptPreProcessing": "// Ротация строк таблиц C1, D10, D12\nfor (let n of [610, 830, 880]) questions[n].rows.randomize();\n\n// C2: характеристики — в том же порядке, что в C1\nquestions[620].rows.setOrder(questions[610].rows.getCodes());\n\n// Марки — в одном случайном порядке в C2 (столбцы, «Ни один» последним) и в цикле C3\nquestions[630].answers.randomize();\nquestions[620].columns.setOrder(questions[630].answers.getCodes().concat([97]));\nquestions.repeat(640, 640, 630);",
+  "ScriptPostProcessing": "if (interview.result == InterviewResult.Overquoting) {\n    return exit(\"К сожалению, мы уже набрали достаточное число участников. Будем рады Вашему участию в других наших исследованиях!\");\n}",
+  "ScriptCSS": "[data-part='alert'] [data-alert='error'],\n[data-part='alert'][data-alert='error'] {\n    white-space: pre-line;\n}",
+  "Questions": [
+    {
+      "OrderIdx": 1,
+      "Number": 1,
+      "Text": "<p>СЛУЖЕБНЫЙ: Rid (номер респондента из базы контактов)</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "Rid",
+      "ScriptBeforeShow": "if (Q.isAnswered) return answered;\nlet rid = typeof contact !== 'undefined' && contact && contact.data ? Number(contact.data['Rid']) : NaN;\nif (rid > 0) {\n    Q.openValueNum = rid;\n    return answered;\n}\nif (isTesting() || isValidation()) return skip;\nreturn exit(\"Ссылка на опрос недействительна. Пожалуйста, воспользуйтесь ссылкой из приглашения.\");",
+      "AnswerNumberFrom": 1,
+      "AnswerNumberTo": 99999
+    },
+    {
+      "OrderIdx": 2,
+      "Number": 10,
+      "Text": "<p>Добрый день!</p><p>Компания «Круглова, Макарова и Партнёры» проводит опросы врачей и пациентов России по различным темам.</p><p>В настоящее время мы изучаем практику назначения специализированного лечебного питания (перорального, зондового). Ваши ответы и Ваши личные данные останутся сугубо конфиденциальными. Будут сообщены только обобщенные данные. Опрос будет длиться не более 30 минут.</p><p>Для фармацевтической отрасли очень важно Ваше мнение, поэтому мы будем благодарны Вам, если Вы согласитесь ответить на наши вопросы.</p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QINTRO"
+    },
+    {
+      "OrderIdx": 3,
+      "Number": 20,
+      "Text": "<p><b><u>Согласие респондента на обработку персональных данных</u></b></p><p>Настоящим даю своё согласие на обработку моих персональных данных, в том числе указанных выше, свободно, без оговорок, по своей воле и в своих интересах на следующих условиях:</p><ul><li>настоящее согласие дано оператору: ООО «КМП» (ОГРН 1087746654060) с целью добавления моих персональных данных в базу данных оператора, служащую инструментом коммуникации (в том числе направление мне информационных сообщений, совершение информационных звонков), осуществления коммуникации со мной (направление информационных сообщений, в том числе научного и образовательного характера, и осуществления информационных звонков), приглашения к участию в конференциях и исследованиях, оформления подписки на специализированные издания, а также мониторинга безопасности лекарственных препаратов;</li><li>в перечень действий с персональными данными входит: сбор, запись, систематизация, накопление, хранение, уточнение (обновление, изменение), извлечение, использование, обезличивание, блокирование, удаление, уничтожение как с использованием средств автоматизации, так и без использования таких средств;</li><li>разрешена передача моих персональных данных третьим лицам, а именно юридическим лицам/компаниям, являющимся представителями фармацевтического рынка (производители и дистрибьюторы лекарственных средств, производители и дистрибьюторы медицинских изделий, производители и дистрибьюторы косметической продукции, производители и дистрибьюторы БАД), юридическим лицам/компаниям, индивидуальным предпринимателям, физическим лицам, осуществляющим маркетинговые исследования в области медицины/фармакологии (опросы, интервью, фокус-группы, анкетирование, составление баз данных, предоставление права пользования программным обеспечением и т.д.), в том числе разрешена трансграничная передача персональных данных в страны, обеспечивающие адекватную защиту персональных данных;</li><li>настоящее согласие действует со дня его подписания в течение 50 лет либо до дня отзыва настоящего согласия в письменной форме.</li></ul><p>Правильность указанных мной сведений и согласие на внесение моих персональных данных в базу данных ООО «КМП» (ОГРН 1087746654060) для целей, названных выше, подтверждаю.</p><p>Настоящим подтверждаю, что лицами, которые проводили опрос, не было совершено по отношению ко мне никаких действий / бездействия, которые могли бы нарушить нормы антикоррупционного законодательства РФ, в т.ч., но не ограничиваясь, нормы Федерального закона N0 273-ФЗ «О противодействии коррупции».</p><p>Вы согласны?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QSOG1",
+      "ScriptAfterAnswer": "if (Q.isChecked(2)) return refuseOut();",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 4,
+      "Number": 30,
+      "Text": "<p><b><u>Заявление о согласии респондента на передачу информации о нежелательных явлениях / побочных реакциях / претензиях к лекарственным средствам</u></b></p><p>Пациенты могут по-разному реагировать на одни и те же препараты. Компании-производители осуществляют сбор и регистрацию нежелательных явлений, возникших у пациентов в результате применения лекарственных средств. Пожалуйста, имейте в виду, что если в ходе опроса Вами будет упомянуто о какой-либо нежелательной реакции, возможно, связанной с применением лекарственного препарата или какой-либо другой информации в отношении безопасности, то мы должны будем собрать такую информацию и передать её компании производителю лекарственного препарата. При этом персональные данные сообщившего лица могут быть переданы компании производителю только с его согласия.</p><p>Я подтверждаю, что не возражаю о передаче информации о нежелательных реакциях при применении лекарственных средств компании-производителю.</p><p>Согласны ли Вы принять участие в исследовании на этих основаниях?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QSOG2",
+      "ScriptAfterAnswer": "if (Q.isChecked(2)) return refuseOut();",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 5,
+      "Number": 40,
+      "Text": "<p><b><u>ДИСКЛЕЙМЕР ДЛЯ РЕСПОНДЕНТОВ – СПЕЦИАЛИСТОВ ЗДРАВООХРАНЕНИЯ</u></b></p><p>Согласны ли Вы со следующим: если в опросе будет упомянуто нежелательное явление или реакция у отдельного пациента или группы пациентов, связанное с препаратами компании, по заказу которой проводится исследование, проводящая опрос организация должна будет передать эту информацию (даже если она уже была передана Вами напрямую компании или регуляторным органам). Вы понимаете, что, если Вы согласитесь сообщить свои персональные данные в связи с сообщением о нежелательном явлении/реакции, эта информация будет передана компании, по заказу которой проводится исследование. Предоставляя свои персональные данные, Вы даёте согласие на их обработку, трансграничную передачу, а также передачу их третьим лицам, оказывающим услуги компании, по заказу которой проводится исследование. Персональные данные будут использоваться только для регистрации и обработки сообщения о нежелательном явлении/реакции. Предоставляя свои персональные данные, Вы даёте согласие на последующий контакт с Вами с целью получения компанией, по заказу которой проводится исследование, дополнительной информации о нежелательном явлении/реакции.</p><p>Результаты отчета будут предоставлены компании, по заказу которой проводится исследование, в агрегированной форме, не позволяющей определить конкретных респондентов, участвовавших в опросе. За исключением случаев, когда было собрано согласие на обработку и передачу персональных данных в компанию, по заказу которой проводится исследование, в случаях сообщения о нежелательных явлениях/реакциях.</p><p>Хотели бы Вы участвовать в опросе на таких условиях?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDIS1",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 6,
+      "Number": 50,
+      "Text": "<p>Если Вы предпочитаете, чтобы клиент не связывался с Вами напрямую, то мы, как третья сторона, проводящая исследование, свяжемся с Вами от имени клиента для сбора данной информации. Таким образом, Ваша анонимность не будет раскрыта.</p><p>Хотели бы Вы участвовать в опросе на таких условиях?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDIS2",
+      "ScriptAfterAnswer": "if (Q.isChecked(2)) return refuseOut();",
+      "Condition": "Q40 = 2",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 7,
+      "Number": 100,
+      "Text": "<p>S0. Уточните, в каком городе Вы работаете постоянно?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS0",
+      "ColumnCount": 3,
+      "AnswerList": "Город"
+    },
+    {
+      "OrderIdx": 8,
+      "Number": 110,
+      "Text": "<p>S1. Укажите Вашу <u>основную</u> специальность.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS1",
+      "AnswerList": "Специальность"
+    },
+    {
+      "OrderIdx": 9,
+      "Number": 115,
+      "Text": "<p>S2. Укажите свою специализацию в хирургии.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS2",
+      "Comment": "Выберите один ответ.",
+      "Condition": "Q110 = 2",
+      "AnswerList": "Хирургия"
+    },
+    {
+      "OrderIdx": 10,
+      "Number": 120,
+      "Text": "<p>S3. Укажите, пожалуйста, Ваш опыт работы по специальности.</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS3",
+      "Comment": "Впишите число полных лет.",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 50
+    },
+    {
+      "OrderIdx": 11,
+      "Number": 130,
+      "Text": "<p>S4. Скажите, пожалуйста, сколько Вам лет?</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS4",
+      "Comment": "Впишите число полных лет.",
+      "ScriptAfterAnswer": "if (Q.openValueInt - Q120.openValueInt < 20)\n    return error('Скорректируйте данные, разница между опытом и возрастом не может быть меньше 20!');",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 100
+    },
+    {
+      "OrderIdx": 12,
+      "Number": 140,
+      "Text": "<p>S5. Скажите, пожалуйста, какой из нижеперечисленных вариантов описывает тип Вашей практики лучшим образом?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS5",
+      "AnswerList": "Тип практики"
+    },
+    {
+      "OrderIdx": 13,
+      "Number": 150,
+      "Text": "<p>S6. Укажите тип ЛПУ, в котором Вы работаете бОльшую часть своего рабочего времени.</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS6",
+      "Comment": "Выберите один ответ.",
+      "AnswerList": "Тип ЛПУ"
+    },
+    {
+      "OrderIdx": 14,
+      "Number": 160,
+      "Text": "<p>S7. В среднем, сколько пациентов с подтверждённым онкологическим диагнозом Вы принимаете (наблюдаете) в течение стандартного рабочего месяца?</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS7",
+      "Comment": "Впишите число, не интервал.",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000
+    },
+    {
+      "OrderIdx": 15,
+      "Number": 165,
+      "Text": "<p>S9. В среднем, у скольких пациентов с подтверждённым онкологическим диагнозом, которых Вы принимаете (наблюдаете) в течение стандартного рабочего месяца (<b>{S7n}</b>), имеется нутритивная недостаточность?</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS9",
+      "Comment": "Впишите число, не интервал.",
+      "ScriptBeforeShow": "V['S7n'] = Q160.openValueInt;",
+      "ScriptAfterAnswer": "if (Q.openValueInt > Q160.openValueInt)\n    return error('Число пациентов с нутритивной недостаточностью не может быть больше общего числа Ваших пациентов в '\n        + 'месяц (' + Q160.openValueInt + ').');",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000
+    },
+    {
+      "OrderIdx": 16,
+      "Number": 170,
+      "Text": "<p>S8. Даёте ли Вы рекомендации по применению <u>специализированного (перорального) лечебного питания</u> своим пациентам с онкологическими заболеваниями?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QS8",
+      "ScriptAfterAnswer": "// Все скринауты скринера — здесь, перед вступительным текстом блока А\nif (Q100.isChecked(98)) return screenOut();                                      // S0: другой город\nif (Q110.isChecked(6)) return screenOut();                                       // S1: другая специальность\nif (Q120.openValueInt < 3 || Q120.openValueInt > 40) return screenOut();         // S3: опыт 3–40 лет\nif (Q130.openValueInt < 25 || Q130.openValueInt > 65) return screenOut();        // S4: возраст 25–65 лет\nif (Q140.isChecked(5)) return screenOut();                                       // S5: другое\nif (Q160.openValueInt < 50) return screenOut();                                  // S7: меньше 50 пациентов\nif (Q.isChecked(2)) return screenOut();                                          // S8: не рекомендует\nreturn ok;",
+      "AnswerList": "Да/Нет"
+    },
+    {
+      "OrderIdx": 17,
+      "Number": 200,
+      "Text": "<p><b>Следующий блок вопросов посвящён Вашим подходам к выбору и назначению специализированного лечебного питания</b></p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QAINTRO"
+    },
+    {
+      "OrderIdx": 18,
+      "Number": 210,
+      "Text": "<p>A1. В среднем, скольким пациентам (вне зависимости от вида опухоли) Вы рекомендуете пероральное лечебное питание (сипинг) в течение стандартного рабочего месяца?</p>",
+      "QuestionType": "Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA1",
+      "Comment": "Впишите число, не интервал. Если не назначаете данный тип питания – впишите 0.",
+      "ScriptAfterAnswer": "if (Q.openValueInt > Q160.openValueInt)\n    return error('Число пациентов, которым Вы рекомендуете питание, не может быть больше общего числа Ваших пациентов в '\n        + 'месяц (' + Q160.openValueInt + ').');",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 1000
+    },
+    {
+      "OrderIdx": 19,
+      "Number": 220,
+      "Text": "<p>A1.1. На каком этапе лечения Вы чаще всего рекомендуете пероральное лечебное питание?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA1x1",
+      "Comment": "Выберите один ответ.",
+      "Condition": "Q210(valueNum > 0)",
+      "AnswerList": "Этап A1.1"
+    },
+    {
+      "OrderIdx": 20,
+      "Number": 230,
+      "Text": "<p>Укажите, пожалуйста, рекомендуемые Вами средние параметры приёма перорального лечебного питания.</p>",
+      "QuestionType": "Table_Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA2A4",
+      "Comment": "Впишите число, не интервал.",
+      "ScriptAfterAnswer": "return requireRowRanges(Q, {2: [1, 365, 'дней'], 3: [1, 20, 'приёмов в сутки'], 4: [1, 2000, 'мл']});",
+      "Condition": "Q210(valueNum > 0)",
+      "RowList": "Параметры A2-A4",
+      "AnswerNumberFrom": 1,
+      "AnswerNumberTo": 2000
+    },
+    {
+      "OrderIdx": 21,
+      "Number": 240,
+      "Text": "<p>A7. Какую форму перорального лечебного питания Вы <u>чаще</u> рекомендуете Вашим пациентам на каждом этапе лечения?</p>",
+      "QuestionType": "Table_SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA7",
+      "Comment": "Выберите один ответ в каждой строке.",
+      "RowList": "Этапы A7",
+      "AnswerList": "Форма A7"
+    },
+    {
+      "OrderIdx": 22,
+      "Number": 250,
+      "Text": "<p>A8. Сипинги какого объёма Вы чаще рекомендуете Вашим пациентам в качестве перорального лечебного питания?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA8",
+      "Comment": "Выберите один ответ.",
+      "AnswerList": "Объём A8"
+    },
+    {
+      "OrderIdx": 23,
+      "Number": 260,
+      "Text": "<p>A4.1. Проводите ли Вы скрининг нутритивной недостаточности своим пациентам?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA4x1",
+      "Comment": "Выберите один ответ.",
+      "AnswerList": "Скрининг A4.1"
+    },
+    {
+      "OrderIdx": 24,
+      "Number": 270,
+      "Text": "<p>A4.2. Вы указали, что проводите скрининг нутритивной недостаточности <b>{A41txt}</b>. Какими инструментами Вы при этом пользуетесь?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA4x2",
+      "Comment": "Возможно несколько ответов.",
+      "ScriptBeforeShow": "V['A41txt'] = Q260.isChecked(1) ? 'каждому пациенту' : 'некоторым пациентам';",
+      "Condition": "Q260 = 1 or Q260 = 2",
+      "AnswerList": "Инструменты A4.2"
+    },
+    {
+      "OrderIdx": 25,
+      "Number": 280,
+      "Text": "<p>A4.3. Вы указали, что проводите скрининг нутритивной недостаточности некоторым пациентам. Что для Вас является основанием для проведения скрининга пациенту?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA4x3",
+      "Comment": "Возможно несколько ответов.",
+      "Condition": "Q260 = 2",
+      "AnswerList": "Основания A4.3"
+    },
+    {
+      "OrderIdx": 26,
+      "Number": 290,
+      "Text": "<p>A5. Какое из приведённых высказываний в лучшей степени характеризует то, как Вы даёте рекомендации специализированного питания пациентам с онкологическими заболеваниями/ их родным?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA5",
+      "Comment": "Выберите один ответ.",
+      "AnswerList": "Высказывания A5"
+    },
+    {
+      "OrderIdx": 27,
+      "Number": 300,
+      "Text": "<p>A6. Вы отметили, что при рекомендации специализированного питания не указываете конкретные марки/торговые наименования (ТН). Уточните, пожалуйста, причину (причины).</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QA6",
+      "Comment": "Возможно несколько ответов.",
+      "Condition": "Q290 = 3",
+      "AnswerList": "Причины A6"
+    },
+    {
+      "OrderIdx": 28,
+      "Number": 400,
+      "Text": "<p><b>Следующие несколько вопросов касаются Вашего знания и рекомендаций брендов перорального лечебного питания</b></p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QBINTRO"
+    },
+    {
+      "OrderIdx": 29,
+      "Number": 410,
+      "Text": "<p>B1. Какие из продуктов перорального лечебного питания Вы знаете (даже если не назначали их лично)?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB1",
+      "Comment": "Пожалуйста, указывайте название максимально подробно, насколько оно Вам известно. Впишите каждое название в отдельное окно.",
+      "ScriptAfterAnswer": "if (!Q.isChecked(99) && !Q.isChecked(1)) return error('Пожалуйста, начните с первого окна.');",
+      "AnswerList": "Окна B1-B2"
+    },
+    {
+      "OrderIdx": 30,
+      "Number": 420,
+      "Text": "<p>B2. Какие бренды лечебного питания Вы рекомендовали своим пациентам с онкологическими заболеваниями за последние 6 месяцев? Пожалуйста, при ответе не учитывайте те случаи, когда пациент получал питание, закупленное/выданное в ЛПУ по льготному обеспечению.</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB2",
+      "Comment": "Пожалуйста, впишите каждое название в отдельное окно.",
+      "ScriptBeforeShow": "if (Q410.isChecked(99)) return skip;",
+      "ScriptAfterAnswer": "if (!Q.isChecked(99) && !Q.isChecked(1)) return error('Пожалуйста, начните с первого окна.');",
+      "AnswerList": "Окна B1-B2"
+    },
+    {
+      "OrderIdx": 31,
+      "Number": 430,
+      "Text": "<p>B3. Даже если Вы уже ранее называли некоторые из этих брендов, посмотрите на этот список и скажите, какие бренды специализированного лечебного питания Вы знаете?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB3",
+      "Comment": "Возможно несколько ответов.",
+      "AnswerList": "Бренды B3"
+    },
+    {
+      "OrderIdx": 32,
+      "Number": 440,
+      "Text": "<p>B4. А какие из этих брендов Вы когда-либо рекомендовали своим пациентам с онкологическими заболеваниями?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB4",
+      "Comment": "Возможно несколько ответов.",
+      "ScriptBeforeShow": "if (Q430.isChecked(97)) {\n    Q.reset();\n    Q[97].checked = true;\n    return answered;\n}\n\nQ.hideAll();\nQ.show(Q430.getCheckedCodes());\nQ.show(91, 92, 93, 96, 97);",
+      "AnswerList": "Бренды B4"
+    },
+    {
+      "OrderIdx": 33,
+      "Number": 450,
+      "Text": "<p>B5. Лечебное питание каких брендов Вы рекомендовали за последние 6 месяцев?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB5",
+      "Comment": "Возможно несколько ответов.",
+      "ScriptBeforeShow": "if (Q440.isChecked(96)) {\n    Q.reset();\n    Q[96].checked = true;\n    return answered;\n}\nif (Q440.isChecked(97)) {\n    Q.reset();\n    Q[97].checked = true;\n    return answered;\n}\n\nQ.hideAll();\nQ.show(Q440.getCheckedCodes());\nQ.show(96, 97);",
+      "AnswerList": "Бренды B5-B9"
+    },
+    {
+      "OrderIdx": 34,
+      "Number": 460,
+      "Text": "<p>B6. Пожалуйста, вспомните 10 последних рекомендаций перорального лечебного питания для пациентов с онкологическими заболеваниями, которые Вы делали. Пожалуйста, назовите бренд или бренды, которые Вы рекомендовали в каждом из этих последних 10 случаев?</p>",
+      "QuestionType": "Table_Numeric",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB6",
+      "Comment": "Укажите, в скольких из 10 случаев Вы рекомендовали каждый бренд (от 0 до 10). Сумма может быть больше 10.",
+      "ScriptBeforeShow": "if (Q450.isChecked(96) || Q450.isChecked(97)) return skip;\nQ.rows.hideAll();\nQ.rows.show(Q450.getCheckedCodes());\nreturn autoFillIfSingle(Q, 10);",
+      "ScriptAfterAnswer": "if (sumRows(Q) < 10)\n    return error('Сумма по всем брендам не может быть меньше 10. Сейчас: ' + sumRows(Q) + '.');",
+      "RowList": "Бренды B6",
+      "AnswerNumberFrom": 0,
+      "AnswerNumberTo": 10
+    },
+    {
+      "OrderIdx": 35,
+      "Number": 470,
+      "Text": "<p>B7. А какой ОДИН бренд перорального лечебного питания Вы рекомендуете своим пациентам чаще всего?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB7",
+      "Comment": "Выберите один ответ.",
+      "ScriptBeforeShow": "if (Q450.isChecked(96)) {\n    Q.reset();\n    Q[96].checked = true;\n    return answered;\n}\nif (Q450.isChecked(97)) {\n    Q.reset();\n    Q[97].checked = true;\n    return answered;\n}\n\nQ.hideAll();\nQ.show(Q450.getCheckedCodes());\nif (Q.visibleCount === 1) return autoAnswerIfSingle(Q);   // один бренд в B5 — он же, вопрос не показываем\nQ.show(96, 97);\nreturn ok;",
+      "AnswerList": "Бренды B5-B9"
+    },
+    {
+      "OrderIdx": 36,
+      "Number": 480,
+      "Text": "<p>B8. Представьте, что исчезли все ограничения в выборе лечебного питания для назначения Вашим пациентам с онкологическими заболеваниями. Какой ОДИН бренд Вы бы выбрали для рекомендации таким пациентам?</p>",
+      "QuestionType": "SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB8",
+      "Comment": "Выберите один ответ.",
+      "ScriptBeforeShow": "if (Q430.isChecked(97)) {\n    Q.reset();\n    Q[97].checked = true;\n    return answered;\n}\n\nQ.hideAll();\nQ.show(Q430.getCheckedCodes());\nif (Q440.isChecked(91)) Q.show(91);\nif (Q440.isChecked(92)) Q.show(92);\nif (Q440.isChecked(93)) Q.show(93);\nQ.show(96, 97);",
+      "AnswerList": "Бренды B5-B9"
+    },
+    {
+      "OrderIdx": 37,
+      "Number": 490,
+      "Text": "<p>B9. Есть ли среди этих брендов такие, которые Вы не будете в дальнейшем рекомендовать своим пациентам?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QB9",
+      "Comment": "Возможно несколько ответов.",
+      "ScriptBeforeShow": "if (Q430.isChecked(97)) {\n    Q.reset();\n    Q[97].checked = true;\n    return answered;\n}\n\nQ.hideAll();\nQ.show(Q430.getCheckedCodes());\nif (Q440.isChecked(91)) Q.show(91);\nif (Q440.isChecked(92)) Q.show(92);\nif (Q440.isChecked(93)) Q.show(93);\nQ.hide(Q470.getCheckedCodes());     // без марки из B7\n// марок не осталось (были бы только 96 и 97) -> ставим 97, вопрос не показываем\nif (!Q.hasVisible) {\n    Q.show(97);\n    Q.reset();\n    Q[97].checked = true;\n    return answered;\n}\nQ.show(96, 97);",
+      "AnswerList": "Бренды B5-B9"
+    },
+    {
+      "OrderIdx": 38,
+      "Number": 600,
+      "Text": "<p><b>А теперь мы бы хотели обсудить с Вами различные характеристики брендов перорального лечебного питания и их значение при выборе таких продуктов для Ваших пациентов.</b></p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QCINTRO"
+    },
+    {
+      "OrderIdx": 39,
+      "Number": 610,
+      "Text": "<p>C1. Перед Вами ряд факторов, на которые врачи обращают внимание, когда рекомендуют те или иные бренды перорального лечебного питания. Оцените, насколько каждый из них важен для Вас при рекомендации таких продуктов Вашим пациентам с онкологическими заболеваниями. Для ответа используйте шкалу от 1 до 7, где 1 - «Совершенно не важно», 7 – «Очень важно».</p>",
+      "QuestionType": "Table_SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC1",
+      "Comment": "Выберите одну оценку по каждой строке.",
+      "RowList": "Характеристики C",
+      "AnswerList": "Важность 1-7"
+    },
+    {
+      "OrderIdx": 40,
+      "Number": 620,
+      "Text": "<p>C2. Исходя из Вашего опыта или того, что Вы читали или слышали о брендах перорального лечебного питания, по каждой характеристике укажите бренды, к которым, по Вашему мнению, эта характеристика относится.</p>",
+      "QuestionType": "Table_MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC2",
+      "Comment": "Можно выбрать один, несколько брендов по строке или вариант «Ни один из указанных».",
+      "ScriptBeforeShow": "if (Q430.isChecked(97)) return skip;\nQ.columns.hideAll();\nQ.columns.show(Q430.getCheckedCodes());\nQ.columns.show(97);",
+      "ScriptAfterAnswer": "resetRowMarks(Q);\nfor (let row of Q.rows.getVisible()) {\n    let codes = row.getCheckedCodes();\n    if (codes.indexOf(97) > -1 && codes.length > 1)\n        return rowError(Q, row.code, '«Ни один из указанных» нельзя отмечать вместе с брендами.');\n}\nreturn ok;",
+      "RowList": "Характеристики C",
+      "AnswerList": "Бренды C2"
+    },
+    {
+      "OrderIdx": 41,
+      "Number": 630,
+      "Text": "<p>СЛУЖЕБНЫЙ: марки для цикла C3 (известные по B3)</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "SkipExport": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC3SRC",
+      "ScriptBeforeShow": "Q.reset();\nfor (let c of Q430.getCheckedCodes()) {\n    if (c !== 97) Q[c].checked = true;\n}\nreturn Q.isAnswered ? answered : skip;",
+      "Condition": "Q290 = 1 or Q290 = 2",
+      "AnswerList": "Марки цикла C3"
+    },
+    {
+      "OrderIdx": 42,
+      "Number": 640,
+      "Text": "<p>C3. Пожалуйста, укажите, какие из следующих причин, если таковые имеются, ограничивают Вас в рекомендации бренда <b>{answerText}</b> для своих пациентов. Пожалуйста, отметьте все подходящие причины.</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QC3",
+      "Comment": "Возможно несколько ответов.",
+      "Condition": "Q290 = 1 or Q290 = 2",
+      "AnswerList": "Барьеры C3"
+    },
+    {
+      "OrderIdx": 43,
+      "Number": 790,
+      "Text": "<p><b>Последний раздел нашего опроса посвящён компаниям, производящим питание для пациентов с онкологическими заболеваниями</b></p>",
+      "QuestionType": "Information",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QDINTRO"
+    },
+    {
+      "OrderIdx": 44,
+      "Number": 800,
+      "Text": "<p>D3. Какие из следующих компаний ассоциируются у Вас с производством перорального лечебного питания для пациентов с онкологическими заболеваниями?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD3",
+      "Comment": "Возможно несколько ответов.",
+      "AnswerList": "Компании D3"
+    },
+    {
+      "OrderIdx": 45,
+      "Number": 810,
+      "Text": "<p>D4. Какая из перечисленных компаний-производителей лечебного питания для пациентов с онкологическими заболеваниями является для Вас <u>первым выбором</u>?</p><p>Под компанией первого выбора мы понимаем первую и наиболее надёжную компанию, которая приходит на ум, когда Вы думаете о пероральном лечебном питании и тех сервисах / поддержке, которую она оказывает врачам и пациентам.</p><p>Пожалуйста, проранжируйте все компании, которые Вы упоминали в данном контексте.</p>",
+      "QuestionType": "Ranking",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD4",
+      "Comment": "Присвойте ранг каждой компании: 1 – компания первого выбора, 2 – следующая за ней и т.д.",
+      "ScriptBeforeShow": "if (Q800.isChecked(97)) return skip;\nQ.showOnly(Q800.getCheckedCodes());\nreturn autoAnswerIfSingle(Q);",
+      "AnswerList": "Компании D4"
+    },
+    {
+      "OrderIdx": 46,
+      "Number": 820,
+      "Text": "<p>D9. Скажите, по каким брендам перорального лечебного питания Вы получали информацию от компаний-производителей за последние 3 месяца? Это могла быть как очная коммуникация (визиты представителей), так и удалённая коммуникация (звонки, общение с помощью электронной почты и мессенджеров, вебинары и т.д.)</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD9",
+      "Comment": "Возможно несколько ответов.",
+      "AnswerList": "Бренды D9"
+    },
+    {
+      "OrderIdx": 47,
+      "Number": 830,
+      "Text": "<p>D10. А как бы Вы оценили полезность коммуникации, получаемой от каждой из указанных компаний? Для оценки используйте шкалу от 1 до 7, где 1 - «не вижу пользы в коммуникации», 7 – «коммуникация очень полезна».</p>",
+      "QuestionType": "Table_SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD10",
+      "Comment": "Один ответ в каждой строке.",
+      "ScriptBeforeShow": "Q.rows.hideAll();\nif (Q820.isChecked(9)) Q.rows.show(1);\nif (Q820.isChecked(7)) Q.rows.show(2);\nif (Q820.isChecked(1) || Q820.isChecked(2) || Q820.isChecked(3)) Q.rows.show(3);\nif (Q820.isChecked(5) || Q820.isChecked(8)) Q.rows.show(4);\nif (Q820.isChecked(10)) Q.rows.show(6);\nif (Q820.isChecked(13)) Q.rows.show(8);\nreturn Q.rows.hasVisible ? ok : skip;",
+      "RowList": "Компании D10",
+      "AnswerList": "Полезность 1-7"
+    },
+    {
+      "OrderIdx": 48,
+      "Number": 840,
+      "Text": "<p>D17. Какие действия Вы предпринимали после получения информации о специализированном лечебном питании за последние три месяца?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD17",
+      "Comment": "Возможно несколько ответов.",
+      "AnswerList": "Действия D17"
+    },
+    {
+      "OrderIdx": 49,
+      "Number": 850,
+      "Text": "<p>D14. Пожалуйста, укажите специалистов, выступающих на медицинских конференциях, пишущих статьи о противоопухолевой терапии, то есть экспертов в области онкологии на федеральном, региональном и местном (в Вашем ЛПУ) уровне, чьё мнение является авторитетным для Вас.</p>",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD14",
+      "Comment": "Запишите ответ.",
+      "TextLineCount": 5
+    },
+    {
+      "OrderIdx": 50,
+      "Number": 860,
+      "Text": "<p>D15. Какие профессиональные темы и вопросы в области онкологии Вас интересуют больше всего?</p>",
+      "QuestionType": "Text",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD15",
+      "Comment": "Запишите ответ.",
+      "TextLineCount": 5
+    },
+    {
+      "OrderIdx": 51,
+      "Number": 870,
+      "Text": "<p>D16. Какие информационные каналы Вы предпочитаете использовать для получения информации по наиболее интересным для Вас темам в области онкологии?</p>",
+      "QuestionType": "MultipleChoice",
+      "ExportedQuestionFlags": {
+        "RandomizeAnswers": true
+      },
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD16",
+      "Comment": "Возможно несколько ответов.",
+      "AnswerList": "Каналы D16"
+    },
+    {
+      "OrderIdx": 52,
+      "Number": 880,
+      "Text": "<p>D12. Сейчас Вы увидите утверждения о некоторых брендах перорального лечебного питания для онкопациентов. Пожалуйста, укажите степень своего согласия с каждым из приведённых утверждений, используя 5-балльную шкалу, где 1 – Абсолютно не согласен(-на), а 5 – Полностью согласен(-на). Для оценки Вы также можете использовать промежуточные варианты 2, 3, 4.</p>",
+      "QuestionType": "Table_SingleChoice",
+      "ExportedQuestionFlags": {},
+      "ExportedSurveyFlags": {},
+      "OutputColumnTemplate": "QD12",
+      "Comment": "Один ответ для каждого высказывания.",
+      "ScriptAfterAnswer": "return exitWithResult(InterviewResult.Completed, \"Благодарим за прохождение опроса!\");",
+      "RowList": "Утверждения D12",
+      "AnswerList": "Согласие 1-5"
+    }
+  ],
+  "AnswerLists": [
+    {
+      "Name": "Да/Нет",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Да",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нет",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Город",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Москва",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Санкт-Петербург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нижний Новгород",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Казань",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Самара",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Ростов-на-Дону",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Краснодар",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Воронеж",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Екатеринбург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Челябинск",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Новосибирск",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Красноярск",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 98,
+          "Text": "Другой",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Специальность",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Онколог",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Онкохирург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Лучевой терапевт",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Химиотерапевт",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 6,
+          "Text": "Другое",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Хирургия",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Хирург опухолей головы и шеи",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Абдоминальный хирург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Торакальный хирург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Колоректальный хирург",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Тип практики",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Только амбулаторный приём",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Совмещаю амбулаторный приём и работу в стационаре, но <u>больше времени</u> провожу на <u>амбулаторном приёме</u>",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Совмещаю амбулаторный приём и работу в стационаре, но <u>больше времени</u> провожу <u>в стационаре</u>",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Только работа в стационаре",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Другое",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Тип ЛПУ",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Бюджетное (муниципальное, региональное, федеральное ЛПУ)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Ведомственное ЛПУ",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Коммерческое ЛПУ",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Другое",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Этап A1.1",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "При подготовке к противоопухолевому лечению / до начала терапии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "В процессе лечения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "На этапе реабилитации",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Параметры A2-A4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 2,
+          "Text": "A2. Средняя продолжительность курса приёма, <b>дней</b>",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 3,
+          "Text": "A3. Среднее количество приёмов <b>в сутки</b>",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 4,
+          "Text": "A4. Средний объём на один приём, <b>мл</b>",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Этапы A7",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "При подготовке к противоопухолевому лечению / до начала терапии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "В процессе лечения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "На этапе реабилитации",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Форма A7",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Сипинги (готовые к употреблению питьевые продукты)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Сухие смеси для разведения",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Объём A8",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Сипинги объёмом 125 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Сипинги объёмом 200 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Сипинги объёмом 500 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Скрининг A4.1",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Да, провожу скрининг <u>каждому пациенту</u>",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Да, провожу скрининг <u>некоторым пациентам</u>",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нет, не провожу скрининг пациентам",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Инструменты A4.2",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Скрининговые шкалы (MUST / MNA / NRS)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Индекс массы тела (ИМТ)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Лабораторные показатели",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Основания A4.3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Тип ЗНО",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Объём лечения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Высказывания A5",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Рекомендую один конкретный продукт (марку/торговое наименование)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Рекомендую несколько продуктов/марок/торговых наименований на выбор",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Не указываю конкретных марок/торговых наименований – даю только рекомендацию использовать специализированное питание",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Причины A6",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Считаю, что рекомендация конкретных марок/ ТН противоречит медицинской этике",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Считаю, что рекомендация конкретных марок/ ТН может ограничить пациента/его родных – если они не смогут купить рекомендованный продукт, то вообще откажутся от использования лечебного питания",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Есть внутренний приказ/ устная рекомендация руководства ЛПУ не рекомендовать конкретные марки/ ТН",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Опасаюсь, что при рекомендации конкретных марок/ ТН меня могут заподозрить в заинтересованности (сотрудничестве с производителями этих продуктов)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Считаю, что специализированное питание попадает под действие Закона об обращении лекарственных средств (№61-ФЗ), который запрещает рекомендовать лекарственные средства по торговому наименованию",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 7,
+          "Text": "Считаю, что нет существенных различий между брендами, делегирую выбор пациенту исходя из его предпочтений и возможностей",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Окна B1-B2",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Продукт 1",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Продукт 2",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Продукт 3",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Продукт 4",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Продукт 5",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 99,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Бренды B3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нутридринк 200 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нутридринк Компакт Протеин (125 мл)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутридринк (Эдванст Нутризон) Сухая смесь",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 5,
+          "Text": "Суппортан",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 7,
+          "Text": "Ресурс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Фрезубин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 9,
+          "Text": "Нутрикомп Дринк",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 10,
+          "Text": "Нутриэн",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 23,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 97,
+          "Text": "Ни одна из указанных",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Бренды B4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нутридринк 200 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нутридринк Компакт Протеин (125 мл)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутридринк (Эдванст Нутризон) Сухая смесь",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 5,
+          "Text": "Суппортан",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 7,
+          "Text": "Ресурс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Фрезубин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 9,
+          "Text": "Нутрикомп Дринк",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 10,
+          "Text": "Нутриэн",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 23,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 91,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 92,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 93,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true
+          }
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 96,
+          "Text": "Не рекомендую определённую марку",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 97,
+          "Text": "Ни одна из указанных",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Бренды B5-B9",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нутридринк 200 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нутридринк Компакт Протеин (125 мл)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутридринк (Эдванст Нутризон) Сухая смесь",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 5,
+          "Text": "Суппортан",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 7,
+          "Text": "Ресурс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Фрезубин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 9,
+          "Text": "Нутрикомп Дринк",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 10,
+          "Text": "Нутриэн",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 23,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 91,
+          "Text": "{Q440.91T}",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 92,
+          "Text": "{Q440.92T}",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 93,
+          "Text": "{Q440.93T}",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 96,
+          "Text": "Не рекомендую определённую марку",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 97,
+          "Text": "Ни одна из указанных",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Бренды B6",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нутридринк 200 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нутридринк Компакт Протеин (125 мл)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутридринк (Эдванст Нутризон) Сухая смесь",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 5,
+          "Text": "Суппортан",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 7,
+          "Text": "Ресурс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Фрезубин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 9,
+          "Text": "Нутрикомп Дринк",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 10,
+          "Text": "Нутриэн",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 23,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 91,
+          "Text": "{Q440.91T}",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 92,
+          "Text": "{Q440.92T}",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 93,
+          "Text": "{Q440.93T}",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Характеристики C",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Продукты бренда закупаются нашим ЛПУ",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Возможно получение по льготе",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Бренд заслуживает доверия/ с хорошей репутацией",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Продукты бренда содержат полный набор нутриентов, необходимых для нутритивной поддержки пациентов с онкологическими заболеваниями",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 6,
+          "Text": "Пациенты хорошо отзываются о бренде",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Подходит для пациентов с мукозитами",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 9,
+          "Text": "Подходит для пациентов с осложнениями со стороны ЖКТ",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 10,
+          "Text": "Бренд предлагает широкий выбор различных вкусов, пациент сможет найти наиболее понравившийся",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 11,
+          "Text": "Подходит для пациентов с анорексией/раковой кахексией",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 12,
+          "Text": "Подходит для пациентов с высоким риском осложнений после хирургического лечения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 13,
+          "Text": "Подходит для пациентов при подготовке к операции",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 14,
+          "Text": "Подходит для восстановления пациентов после операции",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 15,
+          "Text": "Эффективность продуктов данного бренда доказана в клинических исследованиях",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 16,
+          "Text": "Пациент легко может найти продукт в продаже",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 15,
+          "Code": 17,
+          "Text": "Бренд рекомендуют эксперты, лидеры мнений",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 16,
+          "Code": 18,
+          "Text": "Бренд рекомендуют коллеги",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 17,
+          "Code": 19,
+          "Text": "Получаю много различной информации о бренде онлайн (рассылки по электронной почте, с помощью мессенджеров и др.)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 18,
+          "Code": 20,
+          "Text": "Получаю информацию о бренде от медицинских представителей Компании",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 19,
+          "Code": 21,
+          "Text": "Получаю информацию о бренде посредством удобных для меня каналов коммуникации",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 20,
+          "Code": 22,
+          "Text": "Положительный личный опыт использования продуктов бренда у моих пациентов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 21,
+          "Code": 23,
+          "Text": "Удобная форма/объём продукта для самостоятельного использования пациентом",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 22,
+          "Code": 24,
+          "Text": "Содержит много белка, необходимого для онкопациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 23,
+          "Code": 25,
+          "Text": "Подходит для пациентов с инверсией вкуса",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 24,
+          "Code": 26,
+          "Text": "Оптимальное соотношение цена-качество",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Важность 1-7",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "1 – Совершенно не важно",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "4",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "5",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "6",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "7 – Очень важно",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Бренды C2",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нутридринк 200 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нутридринк Компакт Протеин (125 мл)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутридринк (Эдванст Нутризон) Сухая смесь",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 5,
+          "Text": "Суппортан",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 7,
+          "Text": "Ресурс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Фрезубин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 9,
+          "Text": "Нутрикомп Дринк",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 10,
+          "Text": "Нутриэн",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 23,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 97,
+          "Text": "Ни один из указанных",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Марки цикла C3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нутридринк 200 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нутридринк Компакт Протеин (125 мл)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутридринк (Эдванст Нутризон) Сухая смесь",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 5,
+          "Text": "Суппортан",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 7,
+          "Text": "Ресурс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Фрезубин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 9,
+          "Text": "Нутрикомп Дринк",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 10,
+          "Text": "Нутриэн",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 23,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Барьеры C3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 18,
+          "Text": "Считаю подбор питания задачей другого специалиста",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Высокая стоимость бренда при покупке за счёт средств пациента",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 19,
+          "Text": "Считаю, что пациент пока может получать необходимое питание с обычной пищей",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Пациентам не нравится вкус продукта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 20,
+          "Text": "Слишком густой/ Пациентам не нравится консистенция продукта",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 5,
+          "Text": "Есть риск появления аллергии",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 21,
+          "Text": "Бренд имеет узкую линейку вкусов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 7,
+          "Text": "Не предоставляется пациентам по льготе",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 22,
+          "Text": "Недостаточно времени на обсуждение питания с пациентом",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 23,
+          "Text": "Недостаточно знаний о различиях между продуктами",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 10,
+          "Text": "Не всегда есть в продаже/сложно найти в аптеке",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 11,
+          "Text": "Плохая переносимость",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 12,
+          "Text": "Слишком большой объём продукта, сложно выпить пациенту",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 13,
+          "Text": "Содержит недостаточно белка и энергии (не покрывает потребности онкопациента)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 15,
+          "Code": 15,
+          "Text": "Нет убедительной доказательной базы эффективности",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 16,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 17,
+          "Code": 97,
+          "Text": "Никакие",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Компании D3",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Би Браун (B. Braun)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нестле (Nestle)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутриция (Nutricia)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Фрезениус Каби (Fresenius Kabi)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 6,
+          "Text": "Инфаприм (InfaPrim)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 97,
+          "Text": "Ни одна из перечисленных",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Компании D4",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Би Браун (B. Braun)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нестле (Nestle)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутриция (Nutricia)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Фрезениус Каби (Fresenius Kabi)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 6,
+          "Text": "Инфаприм (InfaPrim)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Бренды D9",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нутридринк 200 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нутридринк Компакт Протеин (125 мл)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутридринк (Эдванст Нутризон) Сухая смесь",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 5,
+          "Text": "Суппортан",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 7,
+          "Text": "Ресурс",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Фрезубин",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 9,
+          "Text": "Нутрикомп Дринк",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 10,
+          "Text": "Нутриэн",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 13,
+          "Text": "Леовит",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 97,
+          "Text": "Ни по одному из этих брендов",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 99,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Компании D10",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Би Браун (бренд Нутрикомп Дринк)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нестле (бренд Ресурс)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутриция (бренды Нутридринк)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Фрезениус Каби (бренды Суппортан, Фрезубин)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 6,
+          "Text": "Инфаприм (бренд Нутриэн)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 8,
+          "Text": "Леовит (бренд Леовит)",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Полезность 1-7",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "1 – Не вижу пользы в коммуникации",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "4",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "5",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "6",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "7 – Коммуникация очень полезна",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Действия D17",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Стал(а) чаще обращать внимание на нутритивный статус",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Стал(а) больше рекомендовать специализированное питание",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Изменил(а) рекомендованный продукт",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Начал(а) использовать информационные материалы для пациентов",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Стал(а) рекомендовать конкретный продукт",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Практика рекомендаций не поменялась",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 99,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Каналы D16",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Личные визиты медицинских представителей",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Удалённые презентации/визиты медицинских представителей (телефонные звонки, видеосвязь)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Информационные рассылки через мессенджеры (WhatsApp, Viber, Telegram и другие)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Конгрессы, конференции, организованные профессиональным сообществами, научными подразделениями",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "Очные семинары, круглые столы, организованные фармкомпаниями",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 6,
+          "Code": 6,
+          "Text": "Публикации в профессиональной медицинской прессе (журналах, газетах)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 7,
+          "Code": 7,
+          "Text": "Веб-сайты профессиональных ассоциаций, онлайн-сообщества врачей (Vrachi.rf, DoctorNaRabote.ru и т.п.)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 8,
+          "Code": 8,
+          "Text": "Поисковые системы Интернет",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 9,
+          "Code": 9,
+          "Text": "Зарубежные медицинские ресурсы",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 10,
+          "Code": 10,
+          "Text": "Сайты фармкомпаний",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 11,
+          "Code": 11,
+          "Text": "Очные курсы повышения квалификации",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 12,
+          "Code": 12,
+          "Text": "Онлайн обучение (вебинары, круглые столы, конгрессы, конференции и др.), организованное компаниями-производителями",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 13,
+          "Code": 13,
+          "Text": "Онлайн обучение (вебинары, круглые столы, конгрессы, конференции и др.), организованное ассоциациями специалистов, Минздравом, региональными органами здравоохранения и т.д.",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 14,
+          "Code": 14,
+          "Text": "Рассылки от компаний-производителей по электронной почте",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 15,
+          "Code": 15,
+          "Text": "Через группы компаний-производителей в соцсетях",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 16,
+          "Code": 98,
+          "Text": "Другое (укажите)",
+          "ExportedFlags": {
+            "OpenValueTxt": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 17,
+          "Code": 97,
+          "Text": "Ничего из перечисленного",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        },
+        {
+          "OrderIdx": 18,
+          "Code": 99,
+          "Text": "Затрудняюсь ответить",
+          "ExportedFlags": {
+            "Blocking": true,
+            "DisableReordering": true
+          }
+        }
+      ]
+    },
+    {
+      "Name": "Утверждения D12",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "Нутридринк Компакт Протеин – сипинг с высоким содержанием белка и энергии в компактном (малом) объёме 125 мл",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "Нутридринк Компакт Протеин - высокобелковый сипинг в малом объёме 125 мл для сохранения мышечной массы и улучшения результатов противоопухолевого лечения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "Нутридринк Компакт Протеин способствует улучшению переносимости противоопухолевого лечения",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "Нутридринк Компакт Протеин способствует улучшению результатов противоопухолевого лечения",
+          "ExportedFlags": {}
+        }
+      ]
+    },
+    {
+      "Name": "Согласие 1-5",
+      "Type": "Common",
+      "AnswerItems": [
+        {
+          "OrderIdx": 1,
+          "Code": 1,
+          "Text": "1 – Абсолютно не согласен(-на)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 2,
+          "Code": 2,
+          "Text": "2 – Скорее, не согласен(-на)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 3,
+          "Code": 3,
+          "Text": "3 – Ни согласен(-на), ни не согласен(-на)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 4,
+          "Code": 4,
+          "Text": "4 – Скорее, согласен(-на)",
+          "ExportedFlags": {}
+        },
+        {
+          "OrderIdx": 5,
+          "Code": 5,
+          "Text": "5 – Полностью согласен(-на)",
+          "ExportedFlags": {}
+        }
+      ]
+    }
+  ]
+}
