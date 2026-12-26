@@ -489,7 +489,12 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
   источник цикла по кодам без цикла (`Q.reset(); if (…) Q[1].checked = true; …`); столбцы таблицы
   `Q.columns.hideAll(); for (…) { if (…) Q.columns.show(c); } if (!Q.columns.hasVisible) return skip;`;
   `questions[N * 100 + Q.sourceAnswerCode]`; функции «вопрос того же дневника» `dq`/`dqi` (по определению).
-  Не разбирает: вычисляемые служебные (значение считает скрипт), `isDysportOther`/`fuzzyFindByAliases`.
+  **Добавлено 26.12.2026 (Nut_NUa, Nut_Onc — разобраны полностью):** автоответ `if (QN.isChecked(97)) { Q.reset();
+  Q[97].checked = true; return answered; }`, то же в `for (let c of [96, 97])` и `if (!Q.hasVisible) { … }` (ответ в
+  данных есть — база вопроса не меняется); `if (Q.visibleCount === 1) return autoAnswerIfSingle(Q);` посреди скрипта;
+  `Q.show(QN.getCheckedCodes())`, `Q.hide(QN.getCheckedCodes())`, `if (…) Q.show(k)`; `Q.columns.show(QN.getCheckedCodes())`,
+  `if (…) Q.columns.show(k)`; источник цикла `for (let c of QN.getCheckedCodes()) { if (c !== 97) Q[c].checked = true; }`.
+  Не разбирает: `Q.hide(QN.getCheckedCode())` (MAF A3x1/B3x1); вычисляемые служебные (значение считает скрипт), `isDysportOther`/`fuzzyFindByAliases`.
   **Цикл в цикле (дневники)** — два ADL: `<имя>.adl` и `<имя>_dr.adl` (один дневник, номер дневника из имён
   уходит). **Таблица с несколькими ответами** (`QE2xr1_1.._8`) — ось на строку `QE2xr1`, справочник `QE2.smt`,
   разворот по столбцам с базой столбца. «Другое» 91/92 с одинаковой подписью — так и оставляем: на обработке
