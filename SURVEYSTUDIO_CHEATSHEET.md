@@ -619,7 +619,12 @@ AnswerNumberFrom, AnswerNumberTo, ScriptBeforeShow, ScriptAfterAnswer, BeforeSho
   Для новых анкет — общий эмулятор `tools/ss_emulator.js` (плюс циклы `questions.repeat`), образец теста —
   `surveys/nut_onc/test_logic.js`.
 - **Разные границы у строк числовой таблицы** (дни / приёмы / мл на одном экране): `AnswerNumberFrom/To` — одни на
-  таблицу, поэтому `return requireRowRanges(Q, {2: [1, 365, 'дней'], …});` (`ss_lib.js`; Nut_Onc A2–A4, ⚠️ не проверено).
+  таблицу, поэтому `return requireRowRanges(Q, {2: [1, 365, 'дней'], …});` (`ss_lib.js`; ✅ Nut_Onc A2–A4,
+  тест 26.12.2026: ошибка и подсветка строки).
+- ✅ **Цикл по маркам со своим «Другое» у каждой** (Nut_Onc C3, тест 26.12.2026): служебный мультивыбор отмечает марки
+  из B3, в Подготовке `Q630.answers.randomize(); questions.repeat(640, 640, 630);`; колонки — `QC3xc7_98`.
+- ✅ **Марка исчезла из списка — автоответ** (Nut_Onc B9): `Q.show(QB3…); Q.hide(QB7.getCheckedCodes());`, не осталось
+  ни одной → отметить 97 и `return answered`.
 - ✅ **Автоответ в «Ранжировании»** (Nut_NUa, D4, тест 26.12.2026): показана одна компания →
   `return autoAnswerIfSingle(Q);` (`checked = true`) ставит ей ранг 1.
 - ⚠️ Не проверено (Nut_NUa): `Q.columns.randomize()` в Подготовке.
